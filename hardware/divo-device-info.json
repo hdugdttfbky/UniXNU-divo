@@ -1,0 +1,75 @@
+{
+  "device": "realme GT6 China (RMX3800 / RE5C4FL1 / divo)",
+  "captured": "2026-12-18",
+  "source": "local RMX3800 unit, serial 96d72dec, rooted (Magisk)",
+  "soc": "SM8650 (pineapple), Pineapple v2 msm-id 0x22d 0x20000, board-id 0x08 0x00",
+  "boot": {
+    "unlocked": true,
+    "slot": "a",
+    "slot_count": 2,
+    "dtb_idx": 2,
+    "dtbo_idx": 2,
+    "cpu_pagesize": 4096,
+    "build": "RMX3800_17.0.1.200(CN01), Android 17 (SDK 37)",
+    "prjname": "23631"
+  },
+  "memory": {
+    "ddr_gb": 16,
+    "ddr_info": "6|8|0|6|16",
+    "memtotal_bytes": 15934558208
+  },
+  "display": {
+    "panel": "mdss_dsi_panel_divo_P_3_AB781_dsc_cmd",
+    "panel_id": "0x00880200",
+    "width": 1264,
+    "height": 2780,
+    "refresh_hz": 120,
+    "density": 560,
+    "density_override": 476
+  },
+  "touch": {
+    "compatible": "synaptics,tcm-spi-hbp",
+    "chip": "S3910",
+    "spi_base": "0xa90000",
+    "irq_gpio": 162,
+    "reset_gpio": 161,
+    "avdd_gpio": 108,
+    "spi_max_hz": 19000000,
+    "power_on_state": 1,
+    "power_delay_ms": 200,
+    "reset_active_ms": 10,
+    "reset_delay_ms": 80,
+    "spi_mode": 0,
+    "same_as_giulia": true,
+    "input_range": [12640, 27800]
+  },
+  "wifi": {
+    "dt_node": "qcom,cnss-kiwi",
+    "chip": "WCN7850",
+    "firmware_path": "/vendor/firmware_mnt/image/kiwi"
+  },
+  "storage": {
+    "ufs_controller": "1d84000.ufshc",
+    "lba_bytes": 4096,
+    "userdata_block": "sda14",
+    "userdata_start": 31201120,
+    "userdata_blocks": 959088760,
+    "userdata_bytes": 3928427560960,
+    "super_blocks": 30408704,
+    "boot_a_bytes": 201326592,
+    "vendor_boot_a_bytes": 201326592,
+    "total_disk_blocks_512": 990289920
+  },
+  "runtime_fdt": {
+    "file": "../device-info/active.dtb",
+    "bytes": 854173,
+    "sha256": "53100d50dde9c0463c47f114f8d00a787e6010ebb312ff53968b58cfe50a73cf",
+    "model": "Qualcomm Technologies, Inc. Pineapple MTP,divo"
+  },
+  "prebuilt_dtb": {
+    "source": "b1acksnow/android_device_realme_divo (lineage-24.0) prebuilt/dtb/dtb.2.dtb",
+    "bytes": 523632,
+    "sha256": "9bc1713b91598db5c996b98c4f93cad93a5fe9ae14e20214afb438cf58e25e42"
+  },
+  "note": "Hardware records present in this directory (ios16-*.json, sm8650-*.json) were captured on a OnePlus Ace 5 (giulia) and are inherited reference data only."
+}
