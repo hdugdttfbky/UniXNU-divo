@@ -66,7 +66,7 @@ Output: `$HOME/gt6-port/uefi-divo/Mu-divo-0.img`. The first build downloads upst
 ### iOS 16 kernel
 
 ```bash
-gh workflow run ios16-xnu.yml --repo tycykp/UniXNU-OnePlus-GT6 \
+gh workflow run ios16-xnu.yml --repo <your-org>/UniXNU-divo \
   --ref main -f profile=gui -f touch=true -f wifi=true
 ```
 

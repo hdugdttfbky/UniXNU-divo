@@ -66,7 +66,7 @@ bash scripts/build-uefi.sh "$HOME/gt6-port"
 ### iOS 16 内核
 
 ```bash
-gh workflow run ios16-xnu.yml --repo tycykp/UniXNU-OnePlus-GT6 \
+gh workflow run ios16-xnu.yml --repo <your-org>/UniXNU-divo \
   --ref main -f profile=gui -f touch=true -f wifi=true
 ```
 
