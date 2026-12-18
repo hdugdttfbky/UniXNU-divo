@@ -1,0 +1,46 @@
+name: GT6 UniXNU UEFI
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ github.repository_owner == 'tycykp' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git python3-venv clang llvm lld uuid-dev nasm gcc-aarch64-linux-gnu acpica-tools device-tree-compiler mono-devel ca-certificates-mono
+      - name: Build and verify UEFI image
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/build-uefi.sh "$RUNNER_TEMP/gt6-port" 2>&1 | tee build.log
+      - name: Upload verified image
+        uses: actions/upload-artifact@v4
+        with:
+          name: divo-model0-unixnu-uefi-debug
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/gt6-port/uefi-divo/Mu-divo-0.img
+            ${{ runner.temp }}/gt6-port/image-verification.json
+            ${{ runner.temp }}/gt6-port/uefi-divo/Build/divoPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+            ${{ runner.temp }}/gt6-port/uefi-divo/BootShim/BootShim.bin
+            ${{ runner.temp }}/gt6-port/uefi-divo/Resources/DTBs/divo.dtb
+            ${{ runner.temp }}/gt6-port/uefi-divo/Resources/Configs/divo.toml
+            ${{ runner.temp }}/gt6-port/uefi-divo/Resources/ramdisk
+          retention-days: 14
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build.log
+            ${{ runner.temp }}/gt6-port/uefi-divo/Build/*.txt
+            ${{ runner.temp }}/gt6-port/uefi-divo/Build/divoPkg/*.txt
+          retention-days: 14

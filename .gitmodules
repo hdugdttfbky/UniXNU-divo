@@ -1,0 +1,6 @@
+[submodule "sources/uefi-divo"]
+	path = sources/uefi-divo
+	url = https://github.com/tycykp/Mu-Silicium.git
+[submodule "sources/UniXNU"]
+	path = sources/UniXNU
+	url = https://github.com/tycykp/UniXNU.git

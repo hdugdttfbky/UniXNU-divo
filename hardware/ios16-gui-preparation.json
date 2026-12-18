@@ -1,0 +1,56 @@
+{
+  "device": "realme GT6 RMX3800",
+  "profile": "gui",
+  "reference_commit": "d68e05df683f863f054b0f9c063c54d2b1342b2a",
+  "framebuffer": {
+    "base": "0xd5100000",
+    "width": 1264,
+    "height": 2780,
+    "row_bytes": 5056
+  },
+  "logical_canvas": [
+    1125,
+    2436
+  ],
+  "product_adt_source_sha256": "480e8b0888949b4128b7aa2cd254497581c69e1bafa596a760b2fa955a8a6368",
+  "local_gui_adt": "out/ios16/gui/divo-gui.adt",
+  "local_gui_adt_sha256": "a6484e5bb4f3ff933049b30fb7ced5512c04c00cb514702969fbc7f8c763ebbd",
+  "validation": {
+    "patch_syntax_count": 65,
+    "compiled_geometry_gate_cases": 8,
+    "base_profile_regressions": 9,
+    "old_kernel_with_gui_adt_rejected": true,
+    "ci_gui_service_check": true,
+    "local_gui_service_check": true,
+    "gui_payload_platform_match": true,
+    "dram_handoff_cases": 22
+  },
+  "linked_gui_kernel_built": true,
+  "graphics_hardware_tested": true,
+  "physical_touch_supported": false,
+  "source_commit": "8859fc403a1c48c76c47c2731c0cc6fb60b42bb8",
+  "build_run": 39583173365,
+  "build_actor": "jasper2863",
+  "build_job": 119165527854,
+  "build_status": "success",
+  "previous_build_failure": {
+    "repo": "tycykp/UniXNU-divo",
+    "run": 39581534474,
+    "reason": "Not started: recent account payments failed or spending limit must be increased"
+  },
+  "build_repository": "jasper2863/UniXNU-divo",
+  "artifact": {
+    "id": 12339141121,
+    "sha256": "8881b520d9cc39dbd9147e6e70f40d32202b3b9d328d536249a06ecad59bb29e",
+    "download_verified": true
+  },
+  "kernel_sha256": "9271cb37d8a5602f425a14787dbc3bcdc1919ce9e0683177f4a00ad2b19d04a8",
+  "boot_image": {
+    "path": "out/ios16/gui-boot-39583173365/divo-ios16-gui.img",
+    "sha256": "1fcdeffa431fd8986f7518abb02f31506411be1f9aab5525dc27af70271e5971",
+    "bytes": 69275648,
+    "offline_verified": true,
+    "hardware_tested": true
+  },
+  "test_record": "hardware/ios16-gui-test.json"
+}

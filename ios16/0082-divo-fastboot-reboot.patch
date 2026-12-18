@@ -1,0 +1,19 @@
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -341,6 +341,11 @@ reboot_kernel(int howto, char *message)
+-	host_reboot(host_priv_self(), hostboot_option);
+-	/*
+-	 * should not be reached
+-	 */
+-	return 0;
++	/* Explicit GT6 debug reboot, after normal process and filesystem shutdown. */
++	extern int divo_reboot_finish(void);
++	int divo_reboot_error = divo_reboot_finish();
++	if (divo_reboot_error) return divo_reboot_error;
++
++	host_reboot(host_priv_self(), hostboot_option);
++	/*
++	 * should not be reached
++	 */
++	return 0;
+ }

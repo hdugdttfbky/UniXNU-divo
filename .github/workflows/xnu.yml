@@ -1,0 +1,96 @@
+name: GT6 XNU UFS bring-up
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kernel:
+    if: ${{ github.repository_owner == 'tycykp' }}
+    runs-on: macos-15
+    env:
+      JOBS: 3
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compute kernel firmware cache key
+        id: firmware-key
+        run: python3 scripts/firmware-cache.py key --group kernel
+      - name: Restore kernel firmware cache
+        id: firmware-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/kernel-ipsw
+          key: ${{ steps.firmware-key.outputs.key }}
+      - name: Prepare host tools
+        run: |
+          brew install cmake ninja unifdef llvm lld mtools dtc
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+      - name: Check first-entry device tree
+        run: python3 -m unittest discover -s tests -v
+      - name: Check SM8650 SMMU takeover planning
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror tests/DivoSmmuTakeover.cpp -o "$RUNNER_TEMP/divo-smmu-test"
+          "$RUNNER_TEMP/divo-smmu-test"
+      - name: Fetch the verified Data seed artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          seed_run=$(python3 -c 'import json; print(json.load(open("hardware/data-seed.json"))["run_id"])')
+          gh run download "$seed_run" --repo "$GITHUB_REPOSITORY" --name divo-initial-data-seed --dir "$RUNNER_TEMP/data-seed"
+      - name: Build XNU and first-entry payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNIXNU_IPSW_CACHE: ${{ runner.temp }}/kernel-ipsw
+          DIVO_DATA_SEED_DIR: ${{ runner.temp }}/data-seed
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/build-xnu.sh "$RUNNER_TEMP/gt6-xnu" 2>&1 | tee xnu-build.log
+      - name: Validate downloaded kernel firmware for caching
+        if: ${{ !cancelled() }}
+        id: firmware-valid
+        run: python3 scripts/firmware-cache.py validate-kernel --cache "$RUNNER_TEMP/kernel-ipsw"
+      - name: Save verified kernel firmware even if later build steps failed
+        if: ${{ !cancelled() && steps.firmware-valid.outputs.valid == 'true' && steps.firmware-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/kernel-ipsw
+          key: ${{ steps.firmware-key.outputs.key }}
+      - name: Upload first-entry kernel and payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: divo-xnu-first-entry
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/gt6-xnu/UniXNU/out/divo/kernel/
+            ${{ runner.temp }}/gt6-xnu/UniXNU/out/divo/payload/
+            board.toml
+            configs/divo_defconfig
+            unixnu.lock
+          retention-days: 14
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xnu-build-logs
+          path: |
+            xnu-build.log
+            ${{ runner.temp }}/gt6-xnu/bootstrap.log
+            ${{ runner.temp }}/gt6-xnu/UniXNU/out/divo/logs/
+          retention-days: 14
+      - name: Upload Data-integrated payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: divo-xnu-data
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/gt6-xnu/UniXNU/out/divo/payload-data/
+            ${{ runner.temp }}/gt6-xnu/UniXNU/out/divo/data-uefi-identity.json
+          retention-days: 14
