@@ -110,6 +110,11 @@ def main():
         run('git', 'apply', '--check', patch, cwd=uefi)
         run('git', 'apply', patch, cwd=uefi)
     run('git', 'submodule', 'update', '--init', '--depth', '1', '--jobs', '4', cwd=uefi)
+    # Device-Binaries ships the inherited giulia firmware collection only.
+    # The divo board references Binaries/divo; mirror it once after checkout.
+    binaries = uefi / 'Binaries'
+    if (binaries / 'giulia').is_dir() and not (binaries / 'divo').exists():
+        shutil.copytree(binaries / 'giulia', binaries / 'divo')
     try:
         apply_uefi_overlay(uefi)
     except (OSError, ValueError) as error:
