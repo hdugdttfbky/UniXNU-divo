@@ -18,6 +18,19 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
+
+// This Mu_Basecore revision ships no Print(); UnicodeSPrint into a buffer and
+// ConOut->OutputString is the console path that works on the GOP-only
+// display of a phone (no serial console is enumerated that early).
+#define DIVO_CONSOLE(Fmt, ...)                                                 \
+  do {                                                                         \
+    CHAR16 DivoConsoleBuffer[256];                                             \
+    UnicodeSPrint (DivoConsoleBuffer, sizeof (DivoConsoleBuffer), Fmt, __VA_ARGS__); \
+    if ((gST != NULL) && (gST->ConOut != NULL)) {                               \
+      gST->ConOut->OutputString (DivoConsoleBuffer);                           \
+    }                                                                          \
+  } while (0)
+
 #include "PayloadIdentity.h"
 #include "ScanPolicy.h"
 VOID DivoTouchClockSchedule (VOID);
@@ -38,6 +51,10 @@ STATIC VOID Report (UINTN Stage, UINT64 Start, UINT64 End, EFI_STATUS Status)
   // Volatile only: no EFI_VARIABLE_NON_VOLATILE attribute.
   gRT->SetVariable (L"DivoInitrdStatus", &Guid,
       EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS, StrSize (Text), Text);
+  // Mirror the status to the console as well: the menu footer only shows the
+  // last value, and the console is the only channel available on hardware
+  // where the boot options never reach an interactive input device.
+  DIVO_CONSOLE (L"initrd S%u %lx-%lx %r\n", (UINT32)Stage, Start, End, Status);
 }
 
 #pragma pack(1)
@@ -153,13 +170,29 @@ STATIC EFI_STATUS ScanRamRange (UINT64 Start, UINT64 End, BOOLEAN Copy, UINTN St
   EFI_HANDLE Handle;
   EFI_PHYSICAL_ADDRESS Owned = 0;
   UINTN Pages = EFI_SIZE_TO_PAGES (DIVO_PAYLOAD_BYTES);
+  UINTN Probes = 0;
   if ((End <= Start) || (End - Start < DIVO_PAYLOAD_BYTES)) {
     return EFI_NOT_FOUND;
   }
   for (At = ALIGN_VALUE (Start, RAM_BLOCK_SIZE); At <= End - DIVO_PAYLOAD_BYTES; At += RAM_BLOCK_SIZE) {
     Sector = (UINT8 *)(UINTN)At;
-    if ((Sector[510] != 0x55) || (Sector[511] != 0xAA) ||
-        (ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
+    if ((Sector[510] != 0x55) || (Sector[511] != 0xAA)) {
+      continue;
+    }
+    // A boot sector signature was found. Report its geometry even when it is
+    // rejected, otherwise a failed scan is indistinguishable from an empty
+    // memory window.
+    if (Probes < 8) {
+      Probes++;
+      DIVO_CONSOLE (L"initrd probe %lx sec=%u total=%u fs=%c%c%c%c label=%c%c%c%c%c%c%c%c\n",
+          At,
+          ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)),
+          ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)),
+          Sector[82], Sector[83], Sector[84], Sector[85],
+          Sector[71], Sector[72], Sector[73], Sector[74],
+          Sector[75], Sector[76], Sector[77], Sector[78]);
+    }
+    if ((ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
         (CompareMem (Sector + 82, "FAT32   ", 8) != 0) ||
         (CompareMem (Sector + 71, "DIVOESP   ", 11) != 0)) {
       continue;
@@ -203,6 +236,7 @@ STATIC EFI_STATUS ScanBootRam (VOID)
   EFI_MEMORY_DESCRIPTOR *Map;
   EFI_MEMORY_DESCRIPTOR *Entry;
   UINTN Size = 0, Key, DescriptorSize, At, Bank;
+  UINTN Descriptors = 0;
   UINT32 Version;
   UINT64 Start, End;
   EFI_STATUS Status;
@@ -216,12 +250,22 @@ STATIC EFI_STATUS ScanBootRam (VOID)
   if (DescriptorSize < sizeof (*Entry)) { FreePool (Map); return EFI_COMPROMISED_DATA; }
   for (At = 0; At + DescriptorSize <= Size; At += DescriptorSize) {
     Entry = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + At);
+    // Dump the live map: on hardware the scan banks are derived from a
+    // captured layout, so a mismatch between the two is only visible here.
+    if (Descriptors < 48) {
+      Descriptors++;
+      DIVO_CONSOLE (L"initrd mem %lx-%lx type=%u attr=%lx\n",
+          Entry->PhysicalStart,
+          Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE,
+          (UINT32)Entry->Type, Entry->Attribute);
+    }
     for (Bank = 0; Bank < ARRAY_SIZE (mScanBanks); Bank++) {
       if (!DivoScanIntersection (Entry->PhysicalStart, Entry->NumberOfPages,
           Entry->Type, Entry->Attribute, Bank, DIVO_PAYLOAD_BYTES, &Start, &End)) {
         continue;
       }
       DEBUG ((DEBUG_INFO, "DIVOINITRD: bounded scan 0x%lx-0x%lx\n", Start, End));
+      DIVO_CONSOLE (L"initrd scan %lx-%lx\n", Start, End);
       Status = ScanRamRange (Start, End, TRUE, 14);
       if (Status != EFI_NOT_FOUND) { FreePool (Map); return Status; }
     }
@@ -254,6 +298,7 @@ DivoInitrdDxeEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   UINT32 ExpectedCrc;
   UINT32 ActualCrc;
   UINTN Pass;
+  UINTN Probes = 0;
 
   Report (1, 0, 0, EFI_NOT_READY);
   DivoTouchClockSchedule ();
@@ -317,8 +362,20 @@ DivoInitrdDxeEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     }
   for (At = Start; At <= End - RAM_BLOCK_SIZE; At += RAM_BLOCK_SIZE) {
     Sector = (UINT8 *)(UINTN)At;
-    if ((Sector[510] != 0x55) || (Sector[511] != 0xAA) ||
-        (ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
+    if ((Sector[510] != 0x55) || (Sector[511] != 0xAA)) {
+      continue;
+    }
+    if (Probes < 8) {
+      Probes++;
+      DIVO_CONSOLE (L"initrd probe %lx sec=%u total=%u fs=%c%c%c%c label=%c%c%c%c%c%c%c%c\n",
+          At,
+          ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)),
+          ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)),
+          Sector[82], Sector[83], Sector[84], Sector[85],
+          Sector[71], Sector[72], Sector[73], Sector[74],
+          Sector[75], Sector[76], Sector[77], Sector[78]);
+    }
+    if ((ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
         (CompareMem (Sector + 82, "FAT32   ", 8) != 0) ||
         (CompareMem (Sector + 71, "DIVOESP   ", 11) != 0)) {
       continue;

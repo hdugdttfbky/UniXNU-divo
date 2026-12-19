@@ -85,7 +85,9 @@ roots = [
 
 [payload]
 volume = "DIVOESP"
-size_mib = 192
+size_mib = 160
+# 160 MiB keeps the payload inside the 192 MiB vendor_boot partition once the
+# VNDRBOOT header is added; the bootloader does not forward the boot.img ramdisk.
 loader = "firmware"
 title = "GT6 XNU first entry (no system volume)"
 # The first-entry handoff window, not total installed device RAM.
