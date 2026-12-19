@@ -161,7 +161,7 @@ STATIC EFI_STATUS ScanRamRange (UINT64 Start, UINT64 End, BOOLEAN Copy, UINTN St
     if ((Sector[510] != 0x55) || (Sector[511] != 0xAA) ||
         (ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
         (CompareMem (Sector + 82, "FAT32   ", 8) != 0) ||
-        (CompareMem (Sector + 71, "DIVOESP  ", 11) != 0)) {
+        (CompareMem (Sector + 71, "DIVOESP   ", 11) != 0)) {
       continue;
     }
     Bytes = (UINT64)ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)) * RAM_BLOCK_SIZE;
@@ -320,7 +320,7 @@ DivoInitrdDxeEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     if ((Sector[510] != 0x55) || (Sector[511] != 0xAA) ||
         (ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
         (CompareMem (Sector + 82, "FAT32   ", 8) != 0) ||
-        (CompareMem (Sector + 71, "DIVOESP  ", 11) != 0)) {
+        (CompareMem (Sector + 71, "DIVOESP   ", 11) != 0)) {
       continue;
     }
     Bytes = (UINT64)ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)) * RAM_BLOCK_SIZE;

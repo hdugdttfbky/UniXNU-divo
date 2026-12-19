@@ -169,7 +169,17 @@ def main():
         if a.trust_catalog:shutil.copyfile(a.trust_catalog,payload/'kernel.macho.trustcache')
         (payload.parent/'unixnu.toml').write_text(config)
         for path in [stage,*stage.rglob('*')]:os.utime(path,(315532800,315532800))
-        subprocess.run(['mformat','-C','-F','-T','131072','-v','DIVOESP','-N','47495531','-i',str(image),'::'],env=env,check=True)
+        # The FAT volume size must match [payload] size_mib in board.toml: the
+        # firmware compares the scanned volume length against the compiled
+        # DIVO_PAYLOAD_BYTES, and the verified device image used a 192 MiB
+        # payload (initrd S14 AA0213000-AAC213000 Success).
+        size_mib = 192
+        board = Path(__file__).resolve().parents[1] / 'board.toml'
+        if board.is_file():
+            with board.open('rb') as handle:
+                size_mib = int(tomllib.load(handle)['payload']['size_mib'])
+        sectors = size_mib * 1024 * 1024 // 512
+        subprocess.run(['mformat','-C','-F','-T',str(sectors),'-v','DIVOESP','-N','47495531','-i',str(image),'::'],env=env,check=True)
         subprocess.run(['mcopy','-i',str(image),'-s','-Q','-m',str(stage/'EFI'),'::/'],env=env,check=True)
     data=image.read_bytes()
     if data[82:90]!=b'FAT32   ' or struct.unpack_from('<I',data,32)[0]*512!=len(data):raise ValueError('FAT geometry')
