@@ -31,6 +31,8 @@ def main():
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--root-report',type=Path,help='Include HFSX boot entry for an already prepared root')
     p.add_argument('--default-root',action='store_true')
+    p.add_argument('--menu-timeout',type=int,default=3,
+                   help='UniXNU boot menu timeout in seconds; 0 boots the default entry immediately')
     p.add_argument('--debug-terminal',action='store_true',help='Enable root USB PTY device; requires separately staged debug daemon/shell')
     p.add_argument('--debug-mmio',action='store_true',help='Enable explicit low peripheral MMIO commands; requires --debug-terminal')
     p.add_argument('--wifi-terminal-wait',action='store_true',help='Wait for wifi.start before DMA initialization so USB captures failures')
@@ -106,7 +108,7 @@ def main():
             raise ValueError('Kernel lacks the Wi-Fi terminal start gate')
         args+=' divo_wifi_wait=1'
     probe=args+' divo_ufs_probe=1'
-    config=('version = 1\n[boot]\ntimeout = 3\ndefault = "xnu"\n[kits]\nautoload = false\n'
+    config=('version = 1\n[boot]\ntimeout = '+str(int(a.menu_timeout))+'\ndefault = "xnu"\n[kits]\nautoload = false\n'
             '[[entry]]\nid = "xnu"\ntitle = "GT6 iOS16 UFS + USB"\ntype = "xnu"\n'
             'path = "Payloads/kernel.macho"\nargs = '+json.dumps(probe)+'\n')
     if a.root_report:
