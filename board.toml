@@ -85,9 +85,10 @@ roots = [
 
 [payload]
 volume = "DIVOESP"
-size_mib = 160
-# 160 MiB keeps the payload inside the 192 MiB vendor_boot partition once the
-# VNDRBOOT header is added; the bootloader does not forward the boot.img ramdisk.
+size_mib = 32
+# The bootloader sizes its vendor_ramdisk buffer from a fixed budget: a 160 MiB
+# payload made ABL fail the boot image with "Bad Buffer Size". 32 MiB still
+# holds the 24 MB kernel.macho and fits that budget.
 loader = "firmware"
 title = "GT6 XNU first entry (no system volume)"
 # The first-entry handoff window, not total installed device RAM.

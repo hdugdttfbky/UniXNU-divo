@@ -23,13 +23,16 @@ DivoScanIntersection (
   )
 {
   UINT64 Limit;
+  (VOID)Type;
   if ((Bank >= ARRAY_SIZE (mScanBanks)) || (PayloadBytes == 0) ||
       (Pages > (MAX_UINT64 - Base) / EFI_PAGE_SIZE) ||
-      ((Type != EfiConventionalMemory) && (Type != EfiLoaderData) &&
-       (Type != EfiBootServicesData)) ||
       ((Attributes & (EFI_MEMORY_RUNTIME | EFI_MEMORY_RP)) != 0)) {
     return FALSE;
   }
+  // The scan banks are the captured high DDR ranges, so any memory type inside
+  // them is RAM. The bootloader may mark the loaded kernel/payload as
+  // LoaderCode, Reserved or ACPI rather than LoaderData; a type whitelist here
+  // silently skipped it. Keep only the runtime/RP guard above.
   Limit = Base + Pages * EFI_PAGE_SIZE;
   *Start = MAX (Base, mScanBanks[Bank][0]);
   *End = MIN (Limit, mScanBanks[Bank][1]);

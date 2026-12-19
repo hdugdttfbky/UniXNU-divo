@@ -30,6 +30,8 @@
   IoLib
   MemoryAllocationLib
   PrintLib
+  SerialPortLib
+  UefiDecompressLib
   UefiRuntimeServicesTableLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint

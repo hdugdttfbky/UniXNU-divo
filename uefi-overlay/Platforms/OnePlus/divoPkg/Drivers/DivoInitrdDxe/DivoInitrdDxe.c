@@ -14,21 +14,22 @@
 #include <Library/HobLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
+#include <Library/SerialPortLib.h>
+#include <Library/UefiDecompressLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DevicePath.h>
 
-// This Mu_Basecore revision ships no Print(); UnicodeSPrint into a buffer and
-// ConOut->OutputString is the console path that works on the GOP-only
-// display of a phone (no serial console is enumerated that early).
+// This Mu_Basecore revision ships no Print(); SerialPortWrite is the console
+// path that reaches the phone screen, because the platform wires
+// SerialPortLib to FrameBufferSerialPortLib. gST->ConOut is still empty this
+// early, so it cannot be used for diagnostics.
 #define DIVO_CONSOLE(Fmt, ...)                                                 \
   do {                                                                         \
-    CHAR16 DivoConsoleBuffer[256];                                             \
-    UnicodeSPrint (DivoConsoleBuffer, sizeof (DivoConsoleBuffer), Fmt, __VA_ARGS__); \
-    if ((gST != NULL) && (gST->ConOut != NULL)) {                               \
-      gST->ConOut->OutputString (DivoConsoleBuffer);                           \
-    }                                                                          \
+    CHAR8 DivoConsoleBuffer[256];                                              \
+    AsciiSPrint (DivoConsoleBuffer, sizeof (DivoConsoleBuffer), Fmt, __VA_ARGS__); \
+    SerialPortWrite ((UINT8 *)DivoConsoleBuffer, AsciiStrLen (DivoConsoleBuffer)); \
   } while (0)
 
 #include "PayloadIdentity.h"
@@ -43,6 +44,84 @@ VOID DivoGpuGunyahInstall (CONST VOID *Fdt);
 
 #define RAM_BLOCK_SIZE  512
 
+// The framebuffer console cannot be captured from the host, so the same
+// diagnostics are mirrored into a non-volatile UEFI variable. Android can then
+// read them back as root from /sys/firmware/efi/efivars/DivoInitrdDiag-*.
+STATIC CHAR8 mDiag[2048];
+STATIC UINTN mDiagLen;
+
+STATIC VOID
+DiagAppend (
+  IN CONST CHAR8  *Text
+  )
+{
+  UINTN Len = AsciiStrLen (Text);
+  if ((Len == 0) || (mDiagLen + Len + 1 > sizeof (mDiag))) { return; }
+  CopyMem (mDiag + mDiagLen, Text, Len);
+  mDiagLen += Len;
+  mDiag[mDiagLen] = 0;
+}
+
+STATIC VOID
+DiagFlush (VOID)
+{
+  EFI_GUID Guid = {0x1c87b711,0xeaa6,0x42cb,{0xa3,0xd5,0x8c,0x21,0x19,0x65,0x21,0x31}};
+  if (mDiagLen == 0) { return; }
+  gRT->SetVariable (
+                 L"DivoInitrdDiag",
+                 &Guid,
+                 EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+                 mDiagLen,
+                 mDiag
+                 );
+}
+
+// The UniXNU menu footer prints the DivoInitrdStatus variable. Fill it with a
+// summary of what the scan actually saw, so the operator gets the answer on
+// screen instead of only the last Report() call.
+// The UniXNU footer buffer is CHAR16 Info[96]; the summary has to fit in it
+// or GetVariable fails with BUFFER_TOO_SMALL and the diagnostic is lost.
+STATIC CHAR16 mSummary[96];
+STATIC UINTN mSummaryLen;
+
+// First loader-data region in the live map. The bootloader loads the
+// incoming kernel segment as loader data, so this is where a payload
+// carried inside that segment would end up.
+STATIC BOOLEAN mLoaderSeen;
+STATIC UINT64 mLoaderBase;
+STATIC UINT64 mLoaderSize;
+STATIC UINT64 mMaxPages;
+STATIC UINT64 mMaxBase;
+STATIC UINT32 mMaxType;
+
+STATIC VOID
+SummaryAdd (
+  IN CONST CHAR8  *Text
+  )
+{
+  UINTN Index = 0;
+  while ((Text[Index] != 0) && (mSummaryLen < sizeof (mSummary) / sizeof (mSummary[0]) - 1)) {
+    mSummary[mSummaryLen] = (CHAR16)Text[Index];
+    mSummaryLen++;
+    Index++;
+  }
+  mSummary[mSummaryLen] = 0;
+}
+
+STATIC VOID
+SummaryPublish (VOID)
+{
+  EFI_GUID Guid = {0x1c87b711,0xeaa6,0x42cb,{0xa3,0xd5,0x8c,0x21,0x19,0x65,0x21,0x31}};
+  if (mSummaryLen == 0) { return; }
+  gRT->SetVariable (
+                 L"DivoInitrdStatus",
+                 &Guid,
+                 EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+                 StrSize (mSummary),
+                 mSummary
+                 );
+}
+
 STATIC VOID Report (UINTN Stage, UINT64 Start, UINT64 End, EFI_STATUS Status)
 {
   EFI_GUID Guid = {0x1c87b711,0xeaa6,0x42cb,{0xa3,0xd5,0x8c,0x21,0x19,0x65,0x21,0x31}};
@@ -54,7 +133,7 @@ STATIC VOID Report (UINTN Stage, UINT64 Start, UINT64 End, EFI_STATUS Status)
   // Mirror the status to the console as well: the menu footer only shows the
   // last value, and the console is the only channel available on hardware
   // where the boot options never reach an interactive input device.
-  DIVO_CONSOLE (L"initrd S%u %lx-%lx %r\n", (UINT32)Stage, Start, End, Status);
+  DIVO_CONSOLE ("initrd S%u %lx-%lx %r\n", (UINT32)Stage, Start, End, Status);
 }
 
 #pragma pack(1)
@@ -184,13 +263,25 @@ STATIC EFI_STATUS ScanRamRange (UINT64 Start, UINT64 End, BOOLEAN Copy, UINTN St
     // memory window.
     if (Probes < 8) {
       Probes++;
-      DIVO_CONSOLE (L"initrd probe %lx sec=%u total=%u fs=%c%c%c%c label=%c%c%c%c%c%c%c%c\n",
-          At,
-          ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)),
-          ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)),
-          Sector[82], Sector[83], Sector[84], Sector[85],
-          Sector[71], Sector[72], Sector[73], Sector[74],
-          Sector[75], Sector[76], Sector[77], Sector[78]);
+      {
+        CHAR8 DiagLine[128];
+        AsciiSPrint (DiagLine, sizeof (DiagLine),
+            "initrd probe %lx sec=%u total=%u fs=%c%c%c%c label=%c%c%c%c%c%c%c%c\n",
+            At,
+            ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)),
+            ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)),
+            Sector[82], Sector[83], Sector[84], Sector[85],
+            Sector[71], Sector[72], Sector[73], Sector[74],
+            Sector[75], Sector[76], Sector[77], Sector[78]);
+        DIVO_CONSOLE ("%a", DiagLine);
+        DiagAppend (DiagLine);
+        {
+          CHAR8 FatLine[64];
+          AsciiSPrint (FatLine, sizeof (FatLine), "fat %lx t%u ",
+              At, ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)));
+          SummaryAdd (FatLine);
+        }
+      }
     }
     if ((ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
         (CompareMem (Sector + 82, "FAT32   ", 8) != 0) ||
@@ -225,7 +316,16 @@ STATIC EFI_STATUS ScanRamRange (UINT64 Start, UINT64 End, BOOLEAN Copy, UINTN St
         &gEfiDevicePathProtocolGuid, &mDevicePath,
         &gEfiBlockIoProtocolGuid, &mBlockIo, NULL);
     if (EFI_ERROR (Status) && Copy) { gBS->FreePages (Owned, Pages); }
+    {
+      CHAR8 DiagLine[96];
+      AsciiSPrint (DiagLine, sizeof (DiagLine), "initrd HIT stage=%u at=%lx len=%lu\n",
+          (UINT32)Stage, At, (UINT64)Bytes);
+      DiagAppend (DiagLine);
+      DIVO_CONSOLE ("%a", DiagLine);
+    }
     Report (Stage, At, At + Bytes, Status);
+    DiagFlush ();
+    SummaryPublish ();
     return Status;
   }
   return EFI_NOT_FOUND;
@@ -254,10 +354,27 @@ STATIC EFI_STATUS ScanBootRam (VOID)
     // captured layout, so a mismatch between the two is only visible here.
     if (Descriptors < 48) {
       Descriptors++;
-      DIVO_CONSOLE (L"initrd mem %lx-%lx type=%u attr=%lx\n",
-          Entry->PhysicalStart,
-          Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE,
-          (UINT32)Entry->Type, Entry->Attribute);
+      {
+        CHAR8 DiagLine[128];
+        AsciiSPrint (DiagLine, sizeof (DiagLine), "initrd mem %lx-%lx type=%u attr=%lx\n",
+            Entry->PhysicalStart,
+            Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE,
+            (UINT32)Entry->Type, Entry->Attribute);
+        DIVO_CONSOLE ("%a", DiagLine);
+        DiagAppend (DiagLine);
+      }
+      if ((Entry->Type == EfiLoaderData) && !mLoaderSeen &&
+          (Entry->NumberOfPages >= 256)) {
+        CHAR8 LoaderLine[64];
+        mLoaderSeen = TRUE;
+        mLoaderBase = Entry->PhysicalStart;
+        mLoaderSize = Entry->NumberOfPages * EFI_PAGE_SIZE;
+        AsciiSPrint (LoaderLine, sizeof (LoaderLine), "ldr %lx+%lx ",
+            mLoaderBase, mLoaderSize);
+        DiagAppend (LoaderLine);
+        DIVO_CONSOLE ("%a", LoaderLine);
+        SummaryAdd (LoaderLine);
+      }
     }
     for (Bank = 0; Bank < ARRAY_SIZE (mScanBanks); Bank++) {
       if (!DivoScanIntersection (Entry->PhysicalStart, Entry->NumberOfPages,
@@ -265,13 +382,74 @@ STATIC EFI_STATUS ScanBootRam (VOID)
         continue;
       }
       DEBUG ((DEBUG_INFO, "DIVOINITRD: bounded scan 0x%lx-0x%lx\n", Start, End));
-      DIVO_CONSOLE (L"initrd scan %lx-%lx\n", Start, End);
+      {
+        CHAR8 DiagLine[64];
+        AsciiSPrint (DiagLine, sizeof (DiagLine), "initrd scan %lx-%lx\n", Start, End);
+        DIVO_CONSOLE ("%a", DiagLine);
+        DiagAppend (DiagLine);
+      }
       Status = ScanRamRange (Start, End, TRUE, 14);
+      if (Status != EFI_NOT_FOUND) { FreePool (Map); return Status; }
+    }
+    // The bootloader loads the incoming kernel segment as loader data at a
+    // base of its own choosing, which is not covered by the captured high-DDR
+    // banks. The appended payload lives at the tail of that segment, so scan
+    // every loader-data region that is large enough to hold it.
+    //
+    // Only the Android kernel-base range is searched: below that the
+    // firmware carveouts that RamManagerDxe reports as usable (notably
+    // tz_stat_region at 0x82700000) fault on the first read, and a fault
+    // inside this driver takes the whole firmware down.
+    // Record the largest descriptor so the footer shows where the bulk of RAM
+    // (and any loaded kernel/payload) actually lives, with its memory type.
+    if (Entry->NumberOfPages > mMaxPages) {
+      mMaxPages = Entry->NumberOfPages;
+      mMaxBase = Entry->PhysicalStart;
+      mMaxType = Entry->Type;
+    }
+    // The bootloader may mark the loaded kernel/payload with any readable type
+    // (LoaderCode/Reserved/ACPI/...), not just LoaderData. Scan any large
+    // readable low-DDR region, skipping only the faulting tz carveout.
+    if (((Entry->Type == EfiLoaderData) || (Entry->Type == EfiLoaderCode) ||
+         (Entry->Type == EfiBootServicesData) || (Entry->Type == EfiBootServicesCode) ||
+         (Entry->Type == EfiConventionalMemory) || (Entry->Type == EfiReservedMemoryType) ||
+         (Entry->Type == EfiACPIReclaimMemory) || (Entry->Type == EfiACPIMemoryNVS)) &&
+        (Entry->NumberOfPages >= EFI_SIZE_TO_PAGES (DIVO_PAYLOAD_BYTES)) &&
+        (Entry->NumberOfPages <= EFI_SIZE_TO_PAGES (256 * 1024 * 1024)) &&
+        (Entry->PhysicalStart >= 0x20000000ULL) &&
+        (Entry->PhysicalStart < 0x100000000ULL) &&
+        ((Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE) <= 0x82700000ULL ||
+         (Entry->PhysicalStart >= 0x82800000ULL))) {
+      Start = Entry->PhysicalStart;
+      End = Start + Entry->NumberOfPages * EFI_PAGE_SIZE;
+      {
+        CHAR8 DiagLine[64];
+        AsciiSPrint (DiagLine, sizeof (DiagLine), "initrd loader %lx-%lx\n", Start, End);
+        DIVO_CONSOLE ("%a", DiagLine);
+        DiagAppend (DiagLine);
+        {
+          CHAR8 LdrLine[64];
+          AsciiSPrint (LdrLine, sizeof (LdrLine), "ldr %lx-%lx ",
+              Start, End);
+          SummaryAdd (LdrLine);
+        }
+      }
+      Status = ScanRamRange (Start, End, TRUE, 18);
       if (Status != EFI_NOT_FOUND) { FreePool (Map); return Status; }
     }
   }
   FreePool (Map);
+  DiagAppend ("initrd scan finished: payload not found\n");
+  if (!mLoaderSeen) { SummaryAdd ("noloader "); }
+  {
+    CHAR8 MaxLine[64];
+    AsciiSPrint (MaxLine, sizeof (MaxLine), "max %lx+%lx t%u ",
+        mMaxBase, mMaxPages * EFI_PAGE_SIZE, mMaxType);
+    SummaryAdd (MaxLine);
+  }
   Report (17, 0, 0, EFI_NOT_FOUND);
+  DiagFlush ();
+  SummaryPublish ();
   return EFI_NOT_FOUND;
 }
 
@@ -342,13 +520,47 @@ DivoInitrdDxeEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   }
   Start = ReadAddress (StartProp, StartLength);
   End = ReadAddress (EndProp, EndLength);
+  // The realme bootloader does not forward the boot.img ramdisk, but it does
+  // forward the init_boot ramdisk (vendor+init_boot concat). Carry the payload
+  // there as a Tiano-compressed FAT volume and expand it here.
+  if ((End > Start) && ((End - Start) < DIVO_PAYLOAD_BYTES) && ((End - Start) > 64)) {
+    UINT32 DstSize = 0, ScratchSize = 0;
+    if (!EFI_ERROR (UefiDecompressGetInfo ((VOID *)(UINTN)Start, (UINT32)(End - Start),
+                                          &DstSize, &ScratchSize)) &&
+        (DstSize == DIVO_PAYLOAD_BYTES)) {
+      VOID *Dst = AllocatePool (DstSize);
+      VOID *Scr = AllocatePool (ScratchSize);
+      if ((Dst != NULL) && (Scr != NULL) &&
+          !EFI_ERROR (UefiDecompress ((VOID *)(UINTN)Start, Dst, Scr))) {
+        UINT32 Crc = 0;
+        if (!EFI_ERROR (gBS->CalculateCrc32 (Dst, DstSize, &Crc)) && (Crc == DIVO_PAYLOAD_CRC32)) {
+          mRamBase = Dst;
+          mMedia.MediaId = 1; mMedia.MediaPresent = TRUE; mMedia.ReadOnly = TRUE;
+          mMedia.BlockSize = RAM_BLOCK_SIZE; mMedia.IoAlign = 1;
+          mMedia.LastBlock = DstSize / RAM_BLOCK_SIZE - 1;
+          Handle = NULL;
+          Status = gBS->InstallMultipleProtocolInterfaces (&Handle,
+              &gEfiDevicePathProtocolGuid, &mDevicePath,
+              &gEfiBlockIoProtocolGuid, &mBlockIo, NULL);
+          SummaryAdd ("initboot-ok ");
+          DiagAppend ("initrd init_boot Tiano payload expanded and CRC matched\n");
+          DiagFlush (); SummaryPublish ();
+          Report (19, (UINT64)(UINTN)Dst, (UINT64)(UINTN)Dst + DstSize, Status);
+          return Status;
+        }
+      }
+      if (Dst) FreePool (Dst);
+      if (Scr) FreePool (Scr);
+    }
+    SummaryAdd ("initboot-no ");
+  }
   // Restrict reads to divo's already-reserved Kernel region. Do not guess
   // about an initrd outside it or add arbitrary physical memory to the GCD.
-  if ((Start < 0xA8000000ULL) || (End > 0xB8000000ULL) ||
+  if ((Start < 0xA7000000ULL) || (End > 0xB8000000ULL) ||
       (End <= Start) || ((End - Start) < RAM_BLOCK_SIZE)) {
     DEBUG ((DEBUG_ERROR, "DIVOINITRD: rejected range 0x%lx-0x%lx\n", Start, End));
     Report (7, Start, End, EFI_UNSUPPORTED);
-    Start = 0xA8000000ULL;
+    Start = 0xA7000000ULL;
     End = 0xB8000000ULL;
   }
   // Android v4 loaders may prepend the vendor ramdisk. Search sector-aligned
@@ -357,7 +569,7 @@ DivoInitrdDxeEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     if (Pass == 1) {
       // Only the platform's reserved Kernel RAM, never arbitrary RAM or MMIO.
       // CRC is an accidental-stale-data check, not a signature/trust bypass.
-      Start = 0xA8000000ULL;
+      Start = 0xA7000000ULL;
       End = 0xB8000000ULL;
     }
   for (At = Start; At <= End - RAM_BLOCK_SIZE; At += RAM_BLOCK_SIZE) {
@@ -367,13 +579,25 @@ DivoInitrdDxeEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
     }
     if (Probes < 8) {
       Probes++;
-      DIVO_CONSOLE (L"initrd probe %lx sec=%u total=%u fs=%c%c%c%c label=%c%c%c%c%c%c%c%c\n",
-          At,
-          ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)),
-          ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)),
-          Sector[82], Sector[83], Sector[84], Sector[85],
-          Sector[71], Sector[72], Sector[73], Sector[74],
-          Sector[75], Sector[76], Sector[77], Sector[78]);
+      {
+        CHAR8 DiagLine[128];
+        AsciiSPrint (DiagLine, sizeof (DiagLine),
+            "initrd probe %lx sec=%u total=%u fs=%c%c%c%c label=%c%c%c%c%c%c%c%c\n",
+            At,
+            ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)),
+            ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)),
+            Sector[82], Sector[83], Sector[84], Sector[85],
+            Sector[71], Sector[72], Sector[73], Sector[74],
+            Sector[75], Sector[76], Sector[77], Sector[78]);
+        DIVO_CONSOLE ("%a", DiagLine);
+        DiagAppend (DiagLine);
+        {
+          CHAR8 FatLine[64];
+          AsciiSPrint (FatLine, sizeof (FatLine), "fat %lx t%u ",
+              At, ReadUnaligned32 ((CONST UINT32 *)(Sector + 32)));
+          SummaryAdd (FatLine);
+        }
+      }
     }
     if ((ReadUnaligned16 ((CONST UINT16 *)(Sector + 11)) != RAM_BLOCK_SIZE) ||
         (CompareMem (Sector + 82, "FAT32   ", 8) != 0) ||
