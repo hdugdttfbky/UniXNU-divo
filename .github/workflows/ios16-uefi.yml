@@ -12,7 +12,7 @@ permissions:
   actions: read
 jobs:
   boot-image:
-    if: ${{ github.repository_owner == 'tycykp' }}
+    if: ${{ github.repository_owner == 'hdugdttfbky' }}
     runs-on: ubuntu-24.04
     env:
       DIVO_BOOT_ABI: darwin22

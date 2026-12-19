@@ -1,7 +1,7 @@
 {
   "device": "realme GT6 China (RMX3800 / RE5C4FL1 / divo)",
   "captured": "2026-12-18",
-  "source": "local RMX3800 unit, serial 96d72dec, rooted (Magisk)",
+  "source": "local RMX3800 unit, serial <redacted>, rooted (Magisk)",
   "soc": "SM8650 (pineapple), Pineapple v2 msm-id 0x22d 0x20000, board-id 0x08 0x00",
   "boot": {
     "unlocked": true,

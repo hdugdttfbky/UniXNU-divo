@@ -6,7 +6,7 @@ permissions:
   actions: read
 jobs:
   kernel:
-    if: ${{ github.repository_owner == 'tycykp' }}
+    if: ${{ github.repository_owner == 'hdugdttfbky' }}
     runs-on: macos-15
     env:
       JOBS: 3
