@@ -68,6 +68,26 @@ def rename_giulia_to_divo(uefi):
                 p.write_text(nt, encoding='utf-8', newline='')
 
 
+def patch_bootshim_flags(uefi):
+    """Set the ARM64 image flags the bootloader requires before it executes.
+
+    The upstream shim declares flags 0. The GT6 bootloader validates the
+    ARM64 image header and refuses a boot image without the 4 KiB page bit,
+    which surfaces as "Failed to find an Operating System!". The verified
+    stock boot image uses 0xa (little-endian | 4 KiB pages).
+    """
+    shim = pathlib.Path(uefi) / 'BootShim' / 'BootShim.S'
+    if not shim.is_file():
+        raise SystemExit('Missing BootShim/BootShim.S in the UEFI source tree')
+    text = shim.read_text()
+    old = '  .quad 0               /* Flags */'
+    new = '  .quad 0xa             /* Flags: little-endian | 4 KiB pages */'
+    if old in text:
+        shim.write_text(text.replace(old, new))
+    elif new.split('/*')[0].strip() not in text:
+        raise SystemExit('Unexpected BootShim flags field; inspect before patching')
+
+
 def apply_uefi_overlay(uefi):
     """Stage the production overlay after board patches, preserving drift errors.
 
@@ -110,6 +130,7 @@ def main():
         run('git', 'apply', '--check', patch, cwd=uefi)
         run('git', 'apply', patch, cwd=uefi)
     run('git', 'submodule', 'update', '--init', '--depth', '1', '--jobs', '4', cwd=uefi)
+    patch_bootshim_flags(uefi)
     # Device-Binaries ships the inherited giulia firmware collection only.
     # The divo board references Binaries/divo; mirror it once after checkout.
     binaries = uefi / 'Binaries'
