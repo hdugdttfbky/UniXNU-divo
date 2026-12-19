@@ -94,7 +94,9 @@ static EFI_STATUS set_variable(const void *name,EFI_GUID *guid,UINT32 attrs,UINT
 {
  const uint16_t *n=name;
  assert(guid->Data1==mHallPowerStatusGuid.Data1 && attrs==6 && bytes==16);
- assert(n[10]=='P' || n[10]=='C');memcpy(n[10]=='P' ? power_report : clock_report,data,16);return 0;
+ /* DivoHallPowerStatus / DivoHallClockStatus: index 8 is 'P' or 'C'.
+    (The original giulia names were 2 chars longer, hence the old n[10].) */
+ assert(n[8]=='P' || n[8]=='C');memcpy(n[8]=='P' ? power_report : clock_report,data,16);return 0;
 }
 static MOCK_BOOT bs={locate,close_event,create_event,register_notify};
 static MOCK_RUNTIME rt={set_variable};
