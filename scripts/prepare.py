@@ -1,6 +1,7 @@
 """Prepare pinned sources for the UEFI-only divo bring-up. Does not access USB."""
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -20,6 +21,51 @@ def checkout(source, destination):
     actual = subprocess.check_output(['git', '-C', str(destination), 'rev-parse', 'HEAD'], text=True).strip()
     if actual != source['commit']:
         raise SystemExit(f'{destination}: unexpected source commit {actual}')
+
+
+def rename_giulia_to_divo(uefi):
+    """The pinned upstream still names the OnePlus Ace 5 package giulia.
+
+    Our board patch and overlay address divo paths, so rename the inherited
+    package files/dirs and their textual references before applying the patch.
+    Idempotent: a tree already renamed (or re-prepared) is left untouched.
+    """
+    uefi = pathlib.Path(uefi)
+    renames = []
+    for r, ds, fs in os.walk(uefi):
+        if '.git' in pathlib.Path(r).relative_to(uefi).parts:
+            continue
+        for n in fs + ds:
+            if 'giulia' in n.lower():
+                renames.append(pathlib.Path(r) / n)
+    renames.sort(key=lambda p: -len(p.parts))
+    for p in renames:
+        nb = p.name.replace('GIULIA', 'DIVO').replace('Giulia', 'Divo').replace('giulia', 'divo')
+        if nb != p.name:
+            p.rename(p.with_name(nb))
+    exts = {'.py', '.dsc', '.fdf', '.dec', '.inc', '.inf', '.md', '.dts', '.toml',
+            '.c', '.h', '.S', '.s', '.txt', '.yml', '.yaml', '.json', '.sh'}
+    for r, ds, fs in os.walk(uefi):
+        if '.git' in pathlib.Path(r).relative_to(uefi).parts:
+            continue
+        for n in fs:
+            p = pathlib.Path(r) / n
+            if p.suffix.lower() not in exts:
+                continue
+            raw = p.read_bytes()
+            if not any(k in raw for k in (b'giulia', b'Giulia', b'GIULIA')):
+                continue
+            try:
+                t = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                continue
+            nt = t.replace('GIULIA', 'DIVO').replace('Giulia', 'Divo').replace('giulia', 'divo')
+            # The board patch context already carries the GT6 identity; the
+            # pinned upstream still names the Ace 5. Align only the SMBIOS
+            # model line so the patch applies to a fresh checkout.
+            nt = nt.replace('PcdSmbiosSystemModel|"Ace 5"', 'PcdSmbiosSystemModel|"GT6"')
+            if nt != t:
+                p.write_text(nt, encoding='utf-8', newline='')
 
 
 def apply_uefi_overlay(uefi):
@@ -48,6 +94,7 @@ def main():
     for name, path in paths.items():
         checkout(pins[name], path)
     uefi = paths['uefi']
+    rename_giulia_to_divo(uefi)
     patch = ROOT / 'patches/divo-unixnu.patch'
     # Upstream mixes CRLF SEC sources with LF board files. The distributed patch
     # is LF; normalize only its named text inputs, keeping the pinned source.
