@@ -81,7 +81,7 @@ def main():
     require(len(payload) == pr['payload_bytes'] and sha(payload) == pr['payload_sha256'], 'Payload SHA256/size mismatch')
     require(512 <= len(payload) <= 224*1024*1024, 'Payload exceeds first-entry memory budget')
     require(payload[510:512] == b'\x55\xaa' and payload[82:90] == b'FAT32   ', 'Not a FAT32 payload')
-    require(payload[71:82] == b'DIVOESP  ', 'Unexpected FAT label')
+    require(payload[71:82].rstrip(b' ') == b'DIVOESP', 'Unexpected FAT label')
     require(struct.unpack_from('<H',payload,11)[0] == 512, 'Unexpected FAT sector size')
     require(struct.unpack_from('<I',payload,32)[0]*512 == len(payload), 'FAT size mismatch')
     header = bytearray(firmware[:4096])
