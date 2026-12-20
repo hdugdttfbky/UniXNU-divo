@@ -7,12 +7,13 @@ soc = "SM8650"
 description = "realme GT6 RMX3800"
 kit = "divo"
 
-# Read-only live GPT of this RMX3800 unit (16 GB / 512 GB SKU), captured 2026-12-18.
-# sysfs sda14: start=31201120, size=959088760 blocks (4 KiB LBAs).
-# Re-check with: cat /sys/class/block/sda14/{start,size}  (root)
+# Read-only live GPT of this RMX3800 unit (16 GB / 512 GB SKU), captured 2026-12-20
+# from the device GPT itself (device-info/gt6-gpt8k.bin + gt6-gpt-entries.bin,
+# verified by work/verify-gt6-gpt.py, 12/12 PASS). Note: /sys/class/block/sda14/
+# {start,size} report 512-byte sectors, not 4 KiB LBAs.
 [userdata]
-first_lba = 31201120
-last_lba = 990289879
+first_lba = 3900140
+last_lba = 123786234
 lba_bytes = 4096
 windows = [
   { name = "OS", component = "OS" },
