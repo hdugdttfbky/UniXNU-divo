@@ -29,7 +29,12 @@ def main():
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--gui-layout', action='store_true',
                    help='Create container directories without seeding migration completion')
+    p.add_argument('--size-gib', type=int, default=16,
+                   help='HFSX volume size in GiB (16 for UFS userdata; 7 for the RAM md0 root '
+                        'that fits the xnuloader 8 GiB window resident area)')
     args = p.parse_args()
+    if args.size_gib not in (7, 16):
+        raise RuntimeError('Supported HFSX sizes: 7 GiB (RAM root) or 16 GiB (UFS root)')
     if sys.platform != 'darwin' or os.geteuid() != 0:
         raise RuntimeError('Run as root on macOS to preserve numeric file owners')
     args.out.mkdir(parents=True, exist_ok=True)
@@ -60,7 +65,7 @@ def main():
     try:
         sources = {key: attach(args.source / name, True) for key, name in
                    [('OS', 'OS.dmg'), ('SystemOS', 'SystemOS.dmg'), ('AppOS', 'AppOS.dmg')]}
-        run('hdiutil', 'create', '-size', '16g', '-layout', 'NONE', '-fs', 'JHFS+X',
+        run('hdiutil', 'create', '-size', f'{args.size_gib}g', '-layout', 'NONE', '-fs', 'JHFS+X',
             '-volname', 'iOSRoot', dmg)
         root = attach(dmg, False)
         for key, target in [('OS', root), ('SystemOS', root / 'private/preboot/Cryptexes/OS'),
@@ -122,7 +127,7 @@ def main():
         attributes = struct.unpack_from('>I', header, 4)[0]
         block_size, total_blocks = struct.unpack_from('>II', header, 40)
         volume_bytes=block_size*total_blocks
-        if not attributes & (1 << 13) or volume_bytes != 16*1024**3 or block_size != 4096:
+        if not attributes & (1 << 13) or volume_bytes != args.size_gib*1024**3 or block_size != 4096:
             raise RuntimeError('Journal or volume geometry validation failed')
         f.seek(0)
         sha_state=hashlib.sha256()
