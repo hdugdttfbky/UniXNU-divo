@@ -30,11 +30,11 @@ def main():
     p.add_argument('--gui-layout', action='store_true',
                    help='Create container directories without seeding migration completion')
     p.add_argument('--size-gib', type=int, default=16,
-                   help='HFSX volume size in GiB (16 for UFS userdata; 7 for the RAM md0 root '
-                        'that fits the xnuloader 8 GiB window resident area)')
+                   help='HFSX volume size in GiB (16 for UFS userdata; 8 for the RAM md0 root '
+                        'that fits the xnuloader 10 GiB window resident area)')
     args = p.parse_args()
-    if args.size_gib not in (7, 16):
-        raise RuntimeError('Supported HFSX sizes: 7 GiB (RAM root) or 16 GiB (UFS root)')
+    if args.size_gib not in (8, 16):
+        raise RuntimeError('Supported HFSX sizes: 8 GiB (RAM root) or 16 GiB (UFS root)')
     if sys.platform != 'darwin' or os.geteuid() != 0:
         raise RuntimeError('Run as root on macOS to preserve numeric file owners')
     args.out.mkdir(parents=True, exist_ok=True)
