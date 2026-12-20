@@ -7,11 +7,11 @@ on:
         type: boolean
         default: true
       size_gib:
-        description: HFSX volume size (8 = RAM md0 root for xnuloader; 16 = UFS userdata root)
+        description: HFSX volume size (10 = RAM md0 root for xnuloader; 16 = UFS userdata root)
         type: choice
-        default: '8'
+        default: '10'
         options:
-          - '8'
+          - '10'
           - '16'
 permissions:
   contents: read

@@ -114,7 +114,7 @@ def main():
     if a.root_report:
         root=json.loads(a.root_report.read_text())
         ident=root['hfs_finder_id']
-        if root['bytes'] not in (8*1024**3, 16*1024**3) or root['block_size']!=4096 or len(ident)!=16 or int(ident,16)==0:
+        if root['bytes'] not in (10*1024**3, 16*1024**3) or root['block_size']!=4096 or len(ident)!=16 or int(ident,16)==0:
             raise ValueError('Unexpected HFSX root identity')
         # The pinned DEVELOPMENT kernel is built with XNU_TARGET_OS_OSX. Its
         # exec platform gate requires this existing development option for
