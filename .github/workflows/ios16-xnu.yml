@@ -65,6 +65,24 @@ jobs:
           repository: xyyyds0106/ios-vermeer-lab
           ref: d68e05df683f863f054b0f9c063c54d2b1342b2a
           path: reference
+      - name: Restore pinned iPhone firmware (GUI product ADT)
+        if: ${{ inputs.profile == 'gui' }}
+        id: firmware
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ios16/source.ipsw
+          key: ios16-20H392-ece1194f7e233e9109c5790a8d23a4564a10a254e15ec5b09978a343265568fb
+      - name: Extract D22AP product ADT (GUI)
+        if: ${{ inputs.profile == 'gui' }}
+        run: |
+          python3 -u scripts/ios16-source.py --out "$RUNNER_TEMP/ios16"
+          python3 scripts/ios16-product-adt.py --ipsw "$RUNNER_TEMP/ios16/source.ipsw" --out "$RUNNER_TEMP/ios16/product.adt"
+      - name: Save firmware independently of kernel build (GUI)
+        if: ${{ inputs.profile == 'gui' && steps.firmware.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ios16/source.ipsw
+          key: ios16-20H392-ece1194f7e233e9109c5790a8d23a4564a10a254e15ec5b09978a343265568fb
       - name: Prepare pinned Wi-Fi host test dependencies
         env:
           BEARSSL_PIN: 7bea48e5e850ab4cafbe68d3765cdaba13a86d6f
@@ -181,7 +199,7 @@ jobs:
           python3 tests/ios16_terminal_profile.py profile
           clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I profile-source/vermeer tests/ios16_dma.c -o /tmp/dma-test
           /tmp/dma-test
-          python3 scripts/make-ios16-adt.py --reference reference --out profile/divo-ios16.adt
+          python3 scripts/make-ios16-adt.py --reference reference --out profile/divo-ios16.adt ${{ inputs.profile == 'gui' && format('--gui --product-adt {0}/ios16/product.adt', runner.temp) || '' }}
           python3 tests/ios16_rebase.py reference
           cp profile/*.patch profile/*.sh dxb/patches/
           sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="x86_64 arm64e arm64" VALID_ARCHS="x86_64 arm64e arm64"/' dxb/build.sh
@@ -202,7 +220,7 @@ jobs:
       - name: Verify linked services
         run: |
           python3 profile/check-kernel.py dxb/fakeroot/System/Library/Kernels/kernel.development.sweet ${{ inputs.profile == 'gui' && '--gui' || '' }}
-          python3 tests/ios16_platform_match.py --reference reference --kernel dxb/fakeroot/System/Library/Kernels/kernel.development.sweet
+          python3 tests/ios16_platform_match.py --reference reference --kernel dxb/fakeroot/System/Library/Kernels/kernel.development.sweet ${{ inputs.profile == 'gui' && format('--gui --product-adt {0}/ios16/product.adt', runner.temp) || '' }}
           python3 scripts/fix-ios16-high-physical-cache.py --kernel dxb/fakeroot/System/Library/Kernels/kernel.development.sweet --check
           python3 -c "from pathlib import Path; b=Path('dxb/fakeroot/System/Library/Kernels/kernel.development.sweet').read_bytes(); assert all(m in b for m in (b'DIVO SHELL: /dev/divo-debug ready;',b'DIVO REG: mapped slot=',b'DIVO TERM: protocol=2'))"
           if [ '${{ inputs.touch }}' = true ]; then

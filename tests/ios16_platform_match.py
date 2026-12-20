@@ -14,13 +14,20 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--reference', type=Path, required=True)
     p.add_argument('--kernel', type=Path, required=True)
+    p.add_argument('--gui', action='store_true')
+    p.add_argument('--product-adt', type=Path)
     a = p.parse_args()
+    if a.gui and not a.product_adt:
+        p.error('--gui requires --product-adt')
     sys.path.insert(0, str(a.reference.resolve()/'tools'))
     import adt
     with tempfile.TemporaryDirectory() as td:
         path=Path(td)/'divo.adt'
-        subprocess.run([sys.executable,str(ROOT/'scripts/make-ios16-adt.py'),
-                        '--reference',str(a.reference),'--out',str(path)],check=True)
+        cmd=[sys.executable,str(ROOT/'scripts/make-ios16-adt.py'),
+             '--reference',str(a.reference),'--out',str(path)]
+        if a.gui:
+            cmd+=['--gui','--product-adt',str(a.product_adt)]
+        subprocess.run(cmd,check=True)
         blob=path.read_bytes()
     kernel=a.kernel.read_bytes()
     result=check_platform(blob,kernel)
@@ -29,6 +36,18 @@ def main():
     nodes=read_nodes(blob)
     chosen=nodes['/device-tree/chosen']
     assert chosen['dram-base']==chosen['dram-size']==bytes(8)
+    if a.gui:
+        # GUI ADT leads with the iPhone product identity; the real GT6 board
+        # compatible follows. check_platform already validated the GUI services
+        # and the disp0/product nodes against the compiled kernel.
+        assert result.get('gui') is True
+        ids=nodes['/device-tree']['compatible'].split(b'\0')
+        assert ids[:2]==[b'D22AP',b'iPhone10,3']
+        assert b'oneplus,divo' in ids and b'qcom,sm8650' in ids
+        assert nodes['/device-tree']['model']==b'iPhone10,3\0'
+        assert nodes['/device-tree']['physical-model']==b'realme GT6\0'
+        print('Platform binding (GUI): D22AP product identity + GT6 board + compiled services verified')
+        return
     assert nodes['/device-tree']['compatible'].split(b'\0')[:3]==[
         b'oneplus,divo',b'qcom,sm8650',b'AppleARM']
     cases=1
