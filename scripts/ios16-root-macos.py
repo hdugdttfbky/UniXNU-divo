@@ -33,8 +33,8 @@ def main():
                    help='HFSX volume size in GiB (16 for UFS userdata; 8 for the RAM md0 root '
                         'that fits the xnuloader 10 GiB window resident area)')
     args = p.parse_args()
-    if args.size_gib not in (10, 16):
-        raise RuntimeError('Supported HFSX sizes: 8 GiB (RAM root) or 16 GiB (UFS root)')
+    if args.size_gib not in (10, 12, 16):
+        raise RuntimeError('Supported HFSX sizes: 10/12 GiB (RAM root) or 16 GiB (UFS root)')
     if sys.platform != 'darwin' or os.geteuid() != 0:
         raise RuntimeError('Run as root on macOS to preserve numeric file owners')
     args.out.mkdir(parents=True, exist_ok=True)
