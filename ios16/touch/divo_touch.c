@@ -165,6 +165,94 @@ static int gt_read(uint8_t *data,unsigned size)
 }
 static int gt_write(const uint8_t *data,unsigned size){return gt_xfer(data,NULL,size);}
 
+/* Touch VDD is pm_humu_l4 / LDOB4 at 1.8 V (DT regulator phandle 0x389). The
+ * XPAN boot chain leaves that rail unvoted, so a powered-down S3910 answers
+ * 0x00 on MISO. Vote it through the RPMh RSC command mailbox exactly as the
+ * Ace5 bring-up does (SM8650 v3 TCS layout, 672-byte per-slot stride). */
+#define GT_RSC 0x17a20000u
+#define GT_DB  0x81c60000u
+static uint32_t gt_le32b(vm_offset_t base,unsigned off)
+{
+    const volatile uint8_t *p=(const volatile uint8_t *)(base+off);
+    return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+}
+static unsigned gt_le16b(vm_offset_t base,unsigned off)
+{
+    const volatile uint8_t *p=(const volatile uint8_t *)(base+off);
+    return (unsigned)p[0]|((unsigned)p[1]<<8);
+}
+static uint32_t gt_ldob4_addr(void)
+{
+    vm_offset_t db=ml_io_map(GT_DB,0x20000);
+    if(!db)return 0;
+    if(gr(db,4)!=0x0c0330dbu){printf("DIVO TOUCH: cmd-db header %#x\n",gr(db,4));return 0;}
+    for(unsigned s=0;s<8;s++) {
+        unsigned d=8+s*16;
+        unsigned off=gt_le16b(db,d+2),n=gt_le16b(db,d+6);
+        if(!gt_le16b(db,d) || n>512 || off+n*24>0x20000-144)continue;
+        for(unsigned i=0;i<n;i++) {
+            unsigned e=144+off+24*i;
+            if(gt_le32b(db,e)==0x626f646cu && gt_le32b(db,e+4)==0x00000034u) {
+                uint32_t addr=gt_le32b(db,e+16);
+                printf("DIVO TOUCH: cmd-db ldob4=%#x\n",addr);
+                return addr;
+            }
+        }
+    }
+    printf("DIVO TOUCH: cmd-db ldob4 missing\n");
+    return 0;
+}
+static int gt_power_vdd(void)
+{
+    uint32_t regulator=gt_ldob4_addr();
+    vm_offset_t rsc=ml_io_map(GT_RSC,0x4000);
+    if(!rsc || !regulator)return 30;
+    uint32_t rsc_id=gr(rsc,0);
+    unsigned major=(rsc_id>>16)&255;
+    if(((regulator>>16)&15)!=4 || major!=3) {
+        printf("DIVO TOUCH: RPMh layout mismatch rsc=%#x ldob4=%#x\n",rsc_id,regulator);
+        return 31;
+    }
+    vm_offset_t base=rsc+0xd00,t=0;
+    unsigned slot=0;
+    for(slot=0;slot<3;slot++) {
+        vm_offset_t candidate=base+slot*672;
+        if(gr(candidate,0x28) && !(gr(candidate,0x24)&0x1000000u) && !gr(candidate,0x2c)) {
+            t=candidate;break;
+        }
+    }
+    if(!t){printf("DIVO TOUCH: RPMh no idle TCS slot\n");return 32;}
+    uint32_t mask=1u<<slot,irq=gr(base,0);
+    static const uint32_t values[3]={1800,1,7};
+    uint32_t control=gr(t,0x24),wait=gr(t,0x20),saved[9];
+    gw(t,0x24,control&~0x10000u);
+    for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)
+        saved[i*3+j]=gr(t,0x34+i*24+j*4);
+    gw(base,8,mask);
+    for(unsigned i=0;i<3;i++) {
+        gw(t,0x34+i*24,0x10108);
+        gw(t,0x38+i*24,regulator+i*4);
+        gw(t,0x3c+i*24,values[i]);
+    }
+    gw(t,0x20,7);gw(t,0x2c,7);gw(base,0,irq|mask);
+    gw(t,0x24,0x10000);gw(t,0x24,0x1010000);
+    unsigned i;
+    for(i=0;i<2000 && !(gr(base,4)&mask);i++)delay(100);
+    if(i==2000) {
+        printf("DIVO TOUCH: RPMh vote timeout status=%#x slot=%u\n",gr(base,4),slot);
+        return 33;
+    }
+    uint32_t status=gr(base,4);
+    gw(t,0x24,0x10000);gw(t,0x24,0);
+    gw(t,0x2c,0);gw(t,0x20,wait);gw(base,8,mask);gw(base,0,irq);
+    for(unsigned a=0;a<3;a++)for(unsigned j=0;j<3;j++)
+        gw(t,0x34+a*24+j*4,saved[a*3+j]);
+    gw(t,0x24,control);
+    printf("DIVO TOUCH: RPMh LDOB4 1.8V vote ok slot=%u status=%#x last=%#x\n",
+        slot,status,gr(base,4));
+    return 0;
+}
+
 static int gt_controller(void)
 {
     int gpio_enabled=0;
@@ -173,15 +261,17 @@ static int gt_controller(void)
         /* The GT6 XPAN boot chain leaves the QUP SE clock branch halted
          * (GCC branch bit 31), so the GENI transport cannot be inspected.
          * The GPIO bit-bang transport only touches TLMM pins and needs no SE
-         * clock or PMIC vote, so it is reachable without that handoff.
-         * gt_gpio_prepare() reads/writes the pins, so map them first (the
-         * GENI path below does the same). */
+         * clock, so it is reachable without that handoff. Map the pins first
+         * (the GENI path below does the same), then vote touch VDD 1.8 V on
+         * before gt_gpio_prepare() raises AVDD and releases reset. */
         printf("DIVO TOUCH: GPIO SPI backend requested; skipping GENI SE\n");
         for(unsigned i=0;i<7;i++) {
             gt.pin[i]=ml_io_map(GT_TLMM+gt_pins[i]*0x1000u,0x1000);
             if(!gt.pin[i])return 5;
             printf("DIVO TOUCH: gpio%u cfg=%#x io=%#x\n",gt_pins[i],gr(gt.pin[i],0),gr(gt.pin[i],4));
         }
+        int vdd=gt_power_vdd();
+        printf("DIVO TOUCH: VDD vote result=%d\n",vdd);
         return gt_gpio_prepare();
     }
     gt.gcc=ml_io_map(GT_GCC,0x54000);
