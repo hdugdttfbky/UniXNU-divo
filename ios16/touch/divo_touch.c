@@ -167,6 +167,16 @@ static int gt_write(const uint8_t *data,unsigned size){return gt_xfer(data,NULL,
 
 static int gt_controller(void)
 {
+    int gpio_enabled=0;
+    PE_parse_boot_argn("divo_touch_gpio",&gpio_enabled,sizeof(gpio_enabled));
+    if(gpio_enabled==1) {
+        /* The GT6 XPAN boot chain leaves the QUP SE clock branch halted
+         * (GCC branch bit 31), so the GENI transport cannot be inspected.
+         * The GPIO bit-bang transport only touches TLMM pins and needs no SE
+         * clock or PMIC vote, so it is reachable without that handoff. */
+        printf("DIVO TOUCH: GPIO SPI backend requested; skipping GENI SE\n");
+        return gt_gpio_prepare();
+    }
     gt.gcc=ml_io_map(GT_GCC,0x54000);
     if(!gt.gcc)return 1;
     uint32_t branch=gr(gt.gcc,0x183bc),vote=gr(gt.gcc,0x52008);
@@ -190,8 +200,6 @@ static int gt_controller(void)
         printf("DIVO TOUCH: gpio%u cfg=%#x io=%#x\n",gt_pins[i],gr(gt.pin[i],0),gr(gt.pin[i],4));
     }
     if(iface&1) {
-        int gpio_enabled=0;PE_parse_boot_argn("divo_touch_gpio",&gpio_enabled,sizeof(gpio_enabled));
-        if(gpio_enabled==1)return gt_gpio_prepare();
         printf("DIVO TOUCH: GPI-only controller; GPIO backend not enabled\n");return 4;
     }
     if(((tx>>24)&0x3f)!=32 || ((rx>>24)&0x3f)!=32 || !gt.depth || gt.depth>64 ||
