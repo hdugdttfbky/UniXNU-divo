@@ -1,0 +1,16 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -767,6 +767,13 @@
+ 	}
+ 
+ #if defined(ARM64_BOARD_CONFIG_SWEET)
++	/* RD=MD0 (Ace5-style all-RAM root): start the CDC console here, as the
++	 * vermeerufs0 branch below does, so logs before bsd_init's own call survive
++	 * over USB. vermeer_usb_debug_start() requires vermeer_usb=1 and is one-shot. */
++	{
++		extern void vermeer_usb_debug_start(void);
++		vermeer_usb_debug_start();
++	}
+ 	if (strcmp(rdBootVar, "vermeerufs0") == 0) {
+ 		extern int vermeer_ufs_ios_rootdev(dev_t *dev);
+ 		OSSafeReleaseNULL(matching);

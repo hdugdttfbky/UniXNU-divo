@@ -146,6 +146,10 @@ def main():
     # disks >= 4 GiB and every read fails with EINVAL (buf_meta_bread 22).
     ramdisk_patch='0092-divo-memdev-64bit.patch'
     shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/ramdisk_patch,a.out/ramdisk_patch)
+    # rd=md0 must start the CDC console at root selection (the vermeerufs0
+    # branch and bsd_init were the only callers; md0 failures had no COM logs).
+    md0usb_patch='0093-divo-md0-usb-console.patch'
+    shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/md0usb_patch,a.out/md0usb_patch)
     capture=(a.reference/'tools/capture-debug.ps1').read_text().replace('K70DBG004','ACE5DBG001')
     if a.gui:
         # Complete GUI logging consumes the service-image sampler even when
