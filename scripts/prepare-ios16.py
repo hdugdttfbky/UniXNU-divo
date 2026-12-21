@@ -142,6 +142,10 @@ def main():
     shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/cache_patch,a.out/cache_patch)
     reboot_patch='0082-divo-fastboot-reboot.patch'
     shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/reboot_patch,a.out/reboot_patch)
+    # 12 GiB RAM root on /dev/md0: memdev's 32-bit `mdSize << 12` wraps to 0 for
+    # disks >= 4 GiB and every read fails with EINVAL (buf_meta_bread 22).
+    ramdisk_patch='0092-divo-memdev-64bit.patch'
+    shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/ramdisk_patch,a.out/ramdisk_patch)
     capture=(a.reference/'tools/capture-debug.ps1').read_text().replace('K70DBG004','ACE5DBG001')
     if a.gui:
         # Complete GUI logging consumes the service-image sampler even when

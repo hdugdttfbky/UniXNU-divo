@@ -1,0 +1,69 @@
+--- a/bsd/dev/memdev.c
++++ b/bsd/dev/memdev.c
+@@ -168,6 +168,14 @@
+ 	void *          mdcdevb;
+ } mdev[NB_MAX_MDEVICES];
+ 
++/*
++ * DIVO: mdSize counts 4K pages and is at most 16 TiB, so byte offsets must be
++ * 64-bit.  `mdSize << 12` in 32-bit arithmetic wraps to 0 for a RAM disk of
++ * 4 GiB or more (mdSize >= 0x100000), making mdevstrategy() reject every
++ * read with EINVAL; the 12 GiB HFSX root on /dev/md0 needs the widened form.
++ */
++#define MD_BYTES(devid) (((uint64_t)mdev[(devid)].mdSize) << 12)
++
+ /* mdFlags */
+ #define mdInited        0x01    /* This device defined */
+ #define mdRO            0x02    /* This device is read-only */
+@@ -247,10 +255,10 @@
+ 		}
+ 	}
+ 
+-	if (uio->uio_offset > (mdev[devid].mdSize << 12)) {
++	if ((uint64_t)uio->uio_offset > MD_BYTES(devid)) {
+ 		count = 0;
+ 	} else {
+-		count = imin(uio_resid(uio), (mdev[devid].mdSize << 12) - uio->uio_offset);
++		count = (int)imin((uint64_t)uio_resid(uio), MD_BYTES(devid) - (uint64_t)uio->uio_offset);
+ 	}
+ 
+ 	status = uiomove64(mdata, count, uio);     /* Move the data */
+@@ -285,16 +293,16 @@
+  *	we just return with resid == count.
+  */
+ 
+-	if (blkoff >= (mdev[devid].mdSize << 12)) {                     /* Are they trying to read/write at/after end? */
+-		if (blkoff != (mdev[devid].mdSize << 12)) {              /* Are we trying to read after EOF? */
++	if (blkoff >= MD_BYTES(devid)) {                     /* Are they trying to read/write at/after end? */
++		if (blkoff != MD_BYTES(devid)) {              /* Are we trying to read after EOF? */
+ 			buf_seterror(bp, EINVAL);                                               /* Yeah, this is an error */
+ 		}
+ 		buf_biodone(bp);                                                                /* Return */
+ 		return;
+ 	}
+ 
+-	if ((blkoff + buf_count(bp)) > (mdev[devid].mdSize << 12)) {            /* Will this read go past end? */
+-		buf_setcount(bp, (uint32_t)((mdev[devid].mdSize << 12) - blkoff));  /* Yes, trim to max */
++	if ((blkoff + buf_count(bp)) > MD_BYTES(devid)) {            /* Will this read go past end? */
++		buf_setcount(bp, (uint32_t)(MD_BYTES(devid) - blkoff));  /* Yes, trim to max */
+ 	}
+ 	/*
+ 	 * make sure the buffer's data area is
+@@ -439,7 +447,7 @@
+ 		if (!(mdev[devid].mdFlags & mdInited)) {
+ 			return ENXIO;
+ 		}
+-		*o = ((mdev[devid].mdSize << 12) + mdev[devid].mdSecsize - 1) / mdev[devid].mdSecsize;
++		*o = (MD_BYTES(devid) + mdev[devid].mdSecsize - 1) / mdev[devid].mdSecsize;
+ 		break;
+ 
+ 	/*
+@@ -765,7 +773,7 @@
+ 	}
+ 
+ 	*base = mdev[devid].mdBase << 12;
+-	*size = mdev[devid].mdSize << 12;
++	*size = MD_BYTES(devid);
+ 
+ 	/* make sure (base, size) is a valid range and will not overflow */
+ 	assert(*size < (UINT64_MAX - *base));
