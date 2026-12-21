@@ -173,8 +173,15 @@ static int gt_controller(void)
         /* The GT6 XPAN boot chain leaves the QUP SE clock branch halted
          * (GCC branch bit 31), so the GENI transport cannot be inspected.
          * The GPIO bit-bang transport only touches TLMM pins and needs no SE
-         * clock or PMIC vote, so it is reachable without that handoff. */
+         * clock or PMIC vote, so it is reachable without that handoff.
+         * gt_gpio_prepare() reads/writes the pins, so map them first (the
+         * GENI path below does the same). */
         printf("DIVO TOUCH: GPIO SPI backend requested; skipping GENI SE\n");
+        for(unsigned i=0;i<7;i++) {
+            gt.pin[i]=ml_io_map(GT_TLMM+gt_pins[i]*0x1000u,0x1000);
+            if(!gt.pin[i])return 5;
+            printf("DIVO TOUCH: gpio%u cfg=%#x io=%#x\n",gt_pins[i],gr(gt.pin[i],0),gr(gt.pin[i],4));
+        }
         return gt_gpio_prepare();
     }
     gt.gcc=ml_io_map(GT_GCC,0x54000);
