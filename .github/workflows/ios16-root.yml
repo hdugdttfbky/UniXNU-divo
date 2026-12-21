@@ -14,6 +14,10 @@ on:
           - '10'
           - '12'
           - '16'
+      skip_setup:
+        description: Seed Setup Assistant completion preferences (experimental)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -42,7 +46,7 @@ jobs:
       - name: Create and verify HFSX root
         run: |
           sudo "$(command -v python3)" tests/ios16_root_layout.py
-          sudo "$(command -v python3)" -u scripts/ios16-root-macos.py --source "$RUNNER_TEMP/ios16" --out "$RUNNER_TEMP/ios16-root" --size-gib ${{ inputs.size_gib }} ${{ inputs.gui_layout && '--gui-layout' || '' }}
+          sudo "$(command -v python3)" -u scripts/ios16-root-macos.py --source "$RUNNER_TEMP/ios16" --out "$RUNNER_TEMP/ios16-root" --size-gib ${{ inputs.size_gib }} ${{ inputs.gui_layout && '--gui-layout' || '' }} ${{ inputs.skip_setup && '--skip-setup' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: gt6-ios16-hfsx-base

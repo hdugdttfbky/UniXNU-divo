@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from ios16_root_layout import MountedRoot, prepare_layout
+from ios16_setup import prepare_setup
 
 
 def run(*args):
@@ -29,6 +30,8 @@ def main():
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--gui-layout', action='store_true',
                    help='Create container directories without seeding migration completion')
+    p.add_argument('--skip-setup', action='store_true',
+                   help='Seed the opt-in Setup Assistant preference overrides')
     p.add_argument('--size-gib', type=int, default=16,
                    help='HFSX volume size in GiB (16 for UFS userdata; 8 for the RAM md0 root '
                         'that fits the xnuloader 10 GiB window resident area)')
@@ -110,6 +113,7 @@ def main():
         os.chmod(keybag, 0o600)
         if args.gui_layout:
             prepare_layout(MountedRoot(root), report['firmware']['build'])
+        setup = prepare_setup(MountedRoot(root), args.skip_setup)
         run('diskutil', 'verifyVolume', root)
     finally:
         for device in reversed(devices):
@@ -145,7 +149,9 @@ def main():
               'hfs_finder_id': header[104:112].hex(), 'hardware_verified': False,
               'device_gui_tweaks_applied': args.gui_layout, 'partition_table': False,
               'normal_migration_enabled': True, 'migration_completion_seeded': False,
-              'gui_layout_scope': 'container directories only' if args.gui_layout else None}
+              'gui_layout_scope': 'container directories only' if args.gui_layout else None,
+              'skip_setup': setup.get('skip_setup', False),
+              'setup': setup}
     (args.out / 'root.json').write_text(json.dumps(result, indent=2) + '\n')
     dmg.unlink()
     print(json.dumps(result, indent=2))
