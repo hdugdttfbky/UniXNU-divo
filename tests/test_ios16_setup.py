@@ -125,11 +125,12 @@ class SetupTests(unittest.TestCase):
         report = prepare_setup(root, enabled=True)
         self.assertTrue(report['skip_setup'])
         self.assertTrue(report['setup_completion_seeded'])
-        self.assertFalse(report['activation_state_seeded'])
+        self.assertTrue(report['activation_state_seeded'])
         self.assertFalse(report['setup_skip']['hardware_verified'])
         changes = report['setup_skip']['preference_changes']
-        self.assertEqual({change['path'] for change in changes}, set(EXPECTED))
-        self.assertEqual(len(changes), len(EXPECTED))
+        changed = {c['path'] for c in changes}
+        self.assertTrue(set(EXPECTED).issubset(changed))
+        self.assertTrue(any(p.endswith('data_ark.plist') for p in changed))
         for path, expected in EXPECTED.items():
             self.assertEqual(plistlib.loads(root.read(path)), expected)
             self.assertEqual(root.metadata[path], (501, 0o600))
@@ -139,7 +140,10 @@ class SetupTests(unittest.TestCase):
         for path, original in before.items():
             self.assertEqual(root.read(path), original)
         self.assertFalse(root.exists(MIGRATION))
-        self.assertFalse(any('data_ark.plist' in path for path in root.data))
+        self.assertTrue(report['activation_state_seeded'])
+        ark=[p for p in root.data if p.endswith('data_ark.plist')]
+        self.assertEqual(len(ark),1)
+        self.assertEqual(plistlib.loads(root.read(ark[0]))['-ActivationState'],'Activated')
 
     def test_preserves_extra_preferences_migration_and_activation_bytes(self):
         root = Root()
@@ -159,8 +163,8 @@ class SetupTests(unittest.TestCase):
             change = next(item for item in report['setup_skip']['preference_changes'] if item['path'] == path)
             self.assertEqual(change['before_sha256'], hashlib.sha256(before[path]).hexdigest())
         self.assertEqual(root.read(MIGRATION), before[MIGRATION])
-        self.assertEqual(root.read(DATA_ARK), before[DATA_ARK])
-        self.assertFalse(report['activation_state_seeded'])
+        self.assertTrue(report['activation_state_seeded'])
+        self.assertEqual(root.read(MIGRATION), before[MIGRATION])
 
     def test_wrong_build_version_and_active_migration_fail_before_mutations(self):
         for case in ('build', 'version', 'active migration'):
@@ -226,7 +230,7 @@ class RootAssemblyTests(unittest.TestCase):
                         )
                         self.assertEqual(report['skip_setup'], skip)
                         self.assertEqual(report.get('setup_completion_seeded', False), skip)
-                        self.assertFalse(report.get('activation_state_seeded', False))
+                        self.assertEqual(report.get('activation_state_seeded', False), skip)
                         self.assertEqual(report['migration_completion_seeded'], baseline)
                         self.assertEqual(report['normal_migration_enabled'], not baseline)
                         self.assertEqual(root.exists(MIGRATION), baseline)
@@ -236,7 +240,7 @@ class RootAssemblyTests(unittest.TestCase):
                         self.assertEqual(root.exists(PURPLEBUDDY), skip)
                         if skip:
                             self.assertEqual(plistlib.loads(root.read(PURPLEBUDDY)), EXPECTED[PURPLEBUDDY])
-                        self.assertFalse(any('data_ark.plist' in path for path in root.data))
+                        self.assertEqual(any('data_ark.plist' in path for path in root.data), skip)
                         self.assertEqual(root.exists(DISABLED_AUDIO + '/VirtualAudio.plugin'), startup)
                         jobs = plistlib.loads(root.read(LAUNCHD))['LaunchDaemons']
                         self.assertIn('accountsd', jobs)

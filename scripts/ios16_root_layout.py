@@ -56,6 +56,10 @@ class MountedRoot:
         if self.exists(destination): raise ValueError('Move destination exists')
         self.path(source).rename(self.path(destination))
 
+    def iterdir(self, name):
+        base = self.path(name)
+        return ['/' + str(p.relative_to(self.root)) for p in sorted(base.iterdir())]
+
 
 class GuestRoot:
     def __init__(self, guest):

@@ -49,6 +49,45 @@ OVERRIDES = {
 }
 
 
+DATA_ARK_CONTAINER_ID = 'com.apple.mobileactivationd'
+DATA_ARK = '/private/var/containers/Data/System/activation/Library/internal/data_ark.plist'
+DATA_ARK_VALUES = {
+    '-ActivationState': 'Activated', '-BrickState': False,
+    '-BuildVersion': '20H392', '-ProductVersion': '16.7.16',
+    '-DataMigrationCompleted': True, '-PreSydroDataMigrationCompleted': True,
+}
+
+
+ACTIVATION_CONTAINER = '/private/var/containers/Data/System/9E6B5F7A-6A70-4F6C-9C1A-0A1B2C3D4E5F'
+ACTIVATION_META = (ACTIVATION_CONTAINER +
+                   '/.com.apple.mobile_container_manager.metadata.plist')
+
+
+def _activation_container(root):
+    containers = '/private/var/containers/Data/System'
+    if root.exists(containers) and hasattr(root, 'iterdir'):
+        for entry in root.iterdir(containers):
+            meta = entry + '/.com.apple.mobile_container_manager.metadata.plist'
+            if root.exists(meta) and plistlib.loads(root.read(meta)).get(
+                    'MCMMetadataIdentifier') == DATA_ARK_CONTAINER_ID:
+                return entry
+    # No system container: create a deterministic one with metadata.
+    meta = {
+        'MCMMetadataIdentifier': DATA_ARK_CONTAINER_ID,
+        'MCMMetadataUUID': '9E6B5F7A-6A70-4F6C-9C1A-0A1B2C3D4E5F',
+        'MCMMetadataContentClass': 1,
+        'MCMMetadataContentProtectionClass': 0,
+        'MCMMetadataOwner': 0,
+        'MCMMetadataCreator': 0,
+        'MCMMetadataInfo': {},
+    }
+    for part in ('/private/var/containers', containers, ACTIVATION_CONTAINER):
+        root.directory(part, 0)
+    root.write(ACTIVATION_META, plistlib.dumps(meta, fmt=plistlib.FMT_BINARY),
+               uid=0, mode=0o644)
+    return ACTIVATION_CONTAINER
+
+
 def prepare_setup(root, enabled=False):
     if not enabled:
         return {'skip_setup': False}
@@ -84,8 +123,20 @@ def prepare_setup(root, enabled=False):
             'before_sha256': hashlib.sha256(original).hexdigest() if original is not None else None,
             'after_sha256': hashlib.sha256(encoded).hexdigest(),
         })
+    activation_seeded = False
+    cont = _activation_container(root)
+    if cont:
+        ark_dir = cont + '/Library/internal'
+        ark_path = ark_dir + '/data_ark.plist'
+        for part in (cont, cont + '/Library', ark_dir):
+            root.directory(part, 501)
+        encoded = plistlib.dumps(DATA_ARK_VALUES, fmt=plistlib.FMT_BINARY)
+        root.write(ark_path, encoded, uid=501, mode=0o600)
+        activation_seeded = True
+        changes.append({'path': ark_path,
+                        'after_sha256': hashlib.sha256(encoded).hexdigest()})
     return {
         'skip_setup': True, 'setup_completion_seeded': True,
-        'activation_state_seeded': False,
+        'activation_state_seeded': activation_seeded,
         'setup_skip': {'preference_changes': changes, 'hardware_verified': False},
     }
