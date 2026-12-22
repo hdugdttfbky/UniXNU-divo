@@ -5,7 +5,14 @@
 2026-12-22 21:16（北京时间），realme GT6（RMX3800 / divo）以全 RAM 启动方式跑起 iOS 16.7.16（20H392）：
 - 白苹果进度条走完后**跳过 Setup / 激活页**，直接进入 **SpringBoard 主屏幕**（状态栏时间、电池、底部 home 条）；
 - 主屏小组件可用触摸交互（长按弹出 Remove Widget / Edit Home Screen）；
-- 启动过程中 SpringBoard 无退出、0 条崩溃；Setup（com.apple.purplebuddy）不再被拉起。
+- 启动过程中 SpringBoard 无退出、0 条崩溃；Setup（com.apple.purplebuddy）不再被拉起；
+- 之后在「设置」里“字体加粗”卡在 spinner、底部弹出 spinner 后自动回到主屏重绘；再进入设置列表可见 General / Control Center / Display & Brightness / Home Screen 等条目；
+- 21:44 截图显示进入“正在设置语言…”（语言设置 spinner）。
+
+证据截图：
+- `hardware/ios16-homescreen/homescreen-widgets.png`（21:16 主屏：状态栏 4:19、小组件占位、home 条）
+- `hardware/ios16-homescreen/settings-list.png`（21:41 设置列表）
+- `hardware/ios16-homescreen/language-setup.png`（21:44 “正在设置语言…”）
 
 ## 成功组合（缺一不可）
 
@@ -29,6 +36,21 @@ Apple 扁平设备树按名字取**第一个**匹配，因此 MobileGestalt / `m
 删除第 1 组 4 行后，只留 (0,0,1,1)，`mobileactivationd` 走原生 Hactivation 分支；配合原生容器 data_ark + activation_record，Setup 被跳过、进入主屏。
 
 源码与复现命令见 [`loader/README.md`](../loader/README.md)，编译产物在 `hardware/gt6-xnuloader-v8.efi`。
+
+## 根镜像里的激活相关改动（`scripts/ios16_setup.py`）
+
+| 路径 | 内容 |
+| --- | --- |
+| `com.apple.purplebuddy.plist` | `SetupDone=true`、`SetupFinishedAllSteps=true`、`SetupVersion=11`、`daemonizeNeedsToRun=false` |
+| `com.apple.purplebuddy.notbackedup.plist` | 7 个 mini-buddy 标志全 false |
+| `com.apple.managedconfiguration.notbackedup.plist` | `LockdownActivationIndicatesCloudConfigurationAvailable=false` |
+| `com.apple.springboard.plist` | `MCForceShowCloudConfigurationUI=false`、`BKNoWatchdogs=true`、`FBLaunchWatchdogExceptions={com.apple.purplebuddy:100}` |
+| `.../D90C94C4-…/Library/internal/data_ark.plist` | `-ActivationState=Activated`、`-BrickState=false`、`-BuildVersion=20H392`、`-ProductVersion=16.7.16`、`-DataMigrationCompleted=true`、`-PreSydroDataMigrationCompleted=true` |
+| `.../D90C94C4-…/Library/activation_records/activation_record.plist` | `ActivationState=Activated`、`BuildVersion=20H392`、`ProductVersion=16.7.16` |
+| `.../D90C94C4-…/.com.apple.mobile_container_manager.metadata.plist` | `MCMMetadataIdentifier=com.apple.mobileactivationd`，UUID 同上 |
+
+注：`data_ark` / `activation_record` 的所有者为 501:501、模式 0600，容器为 root:root 0755。
+早期尝试（2026-12-22 白天）曾把容器写成自造的 `9E6B5F7A-…`，`mobileactivationd` 未被识别；改用原生 `D90C94C4-…` 后仍停在激活页——真正缺的是 loader 的 `/chosen` 开发板属性被重复属性遮蔽。二者都具备后才进主屏。
 
 ## 复现步骤
 
