@@ -152,6 +152,10 @@ def main():
     shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/md0usb_patch,a.out/md0usb_patch)
     capture=(a.reference/'tools/capture-debug.ps1').read_text().replace('K70DBG004','ACE5DBG001')
     if a.gui:
+        # PSCI SMP: multi-core A55/A76 bring-up (cpus=2..7), adapted to the
+        # GT6 SweetCPU (0020-vermeer-boot-cpu-match log lines preserved).
+        for smp_patch in ('0065-sweet-smp-psci.patch', '0078-sweet-smp-8-cores.patch'):
+            shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/smp_patch, a.out/smp_patch)
         # Complete GUI logging consumes the service-image sampler even when
         # the optional physical touch driver is omitted.
         shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16/0070-divo-service-images.patch',
