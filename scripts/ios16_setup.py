@@ -45,12 +45,21 @@ OVERRIDES = {
     'com.apple.managedconfiguration.notbackedup': {
         'LockdownActivationIndicatesCloudConfigurationAvailable': False,
     },
-    'com.apple.springboard': {'MCForceShowCloudConfigurationUI': False},
+    'com.apple.springboard': {
+        'MCForceShowCloudConfigurationUI': False,
+        'BKNoWatchdogs': True,
+        'FBLaunchWatchdogExceptions': {'com.apple.purplebuddy': 100},
+    },
 }
 
 
 DATA_ARK_CONTAINER_ID = 'com.apple.mobileactivationd'
 DATA_ARK = '/private/var/containers/Data/System/activation/Library/internal/data_ark.plist'
+ACTIVATION_RECORD_VALUES = {
+    'ActivationState': 'Activated',
+    'BuildVersion': '20H392',
+    'ProductVersion': '16.7.16',
+}
 DATA_ARK_VALUES = {
     '-ActivationState': 'Activated', '-BrickState': False,
     '-BuildVersion': '20H392', '-ProductVersion': '16.7.16',
@@ -58,7 +67,7 @@ DATA_ARK_VALUES = {
 }
 
 
-ACTIVATION_CONTAINER = '/private/var/containers/Data/System/9E6B5F7A-6A70-4F6C-9C1A-0A1B2C3D4E5F'
+ACTIVATION_CONTAINER = '/private/var/containers/Data/System/D90C94C4-F94E-4FCF-8A28-A93BE3846D8E'
 ACTIVATION_META = (ACTIVATION_CONTAINER +
                    '/.com.apple.mobile_container_manager.metadata.plist')
 
@@ -74,7 +83,7 @@ def _activation_container(root):
     # No system container: create a deterministic one with metadata.
     meta = {
         'MCMMetadataIdentifier': DATA_ARK_CONTAINER_ID,
-        'MCMMetadataUUID': '9E6B5F7A-6A70-4F6C-9C1A-0A1B2C3D4E5F',
+        'MCMMetadataUUID': 'D90C94C4-F94E-4FCF-8A28-A93BE3846D8E',
         'MCMMetadataContentClass': 1,
         'MCMMetadataContentProtectionClass': 0,
         'MCMMetadataOwner': 0,
@@ -128,13 +137,19 @@ def prepare_setup(root, enabled=False):
     if cont:
         ark_dir = cont + '/Library/internal'
         ark_path = ark_dir + '/data_ark.plist'
-        for part in (cont, cont + '/Library', ark_dir):
+        rec_dir = cont + '/Library/activation_records'
+        rec_path = rec_dir + '/activation_record.plist'
+        for part in (cont, cont + '/Library', ark_dir, rec_dir):
             root.directory(part, 501)
         encoded = plistlib.dumps(DATA_ARK_VALUES, fmt=plistlib.FMT_BINARY)
         root.write(ark_path, encoded, uid=501, mode=0o600)
+        record = plistlib.dumps(ACTIVATION_RECORD_VALUES, fmt=plistlib.FMT_BINARY)
+        root.write(rec_path, record, uid=501, mode=0o600)
         activation_seeded = True
         changes.append({'path': ark_path,
                         'after_sha256': hashlib.sha256(encoded).hexdigest()})
+        changes.append({'path': rec_path,
+                        'after_sha256': hashlib.sha256(record).hexdigest()})
     return {
         'skip_setup': True, 'setup_completion_seeded': True,
         'activation_state_seeded': activation_seeded,

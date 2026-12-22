@@ -40,7 +40,11 @@ EXPECTED = {
     PREFERENCES + 'com.apple.managedconfiguration.notbackedup.plist': {
         'LockdownActivationIndicatesCloudConfigurationAvailable': False,
     },
-    SPRINGBOARD: {'MCForceShowCloudConfigurationUI': False},
+    SPRINGBOARD: {
+        'MCForceShowCloudConfigurationUI': False,
+        'BKNoWatchdogs': True,
+        'FBLaunchWatchdogExceptions': {'com.apple.purplebuddy': 100},
+    },
 }
 ACTIVE_MIGRATION = '/private/var/datamigrator/migrate'
 DATA_ARK = '/private/var/containers/Data/System/activation/Library/internal/data_ark.plist'
@@ -252,9 +256,8 @@ class RootAssemblyTests(unittest.TestCase):
                             self.assertEqual(jobs['migration']['EnvironmentVariables'], LOG_ENV)
                         if startup or skip:
                             prefs = plistlib.loads(root.read(SPRINGBOARD))
-                            self.assertEqual(prefs.get('BKNoWatchdogs', False), startup)
-                            if startup:
-                                self.assertEqual(prefs['FBLaunchWatchdogExceptions'], {'com.apple.purplebuddy': 100})
+                            self.assertEqual(prefs.get('BKNoWatchdogs', False), startup or skip)
+                            self.assertEqual(prefs['FBLaunchWatchdogExceptions'], {'com.apple.purplebuddy': 100})
                             if skip:
                                 self.assertFalse(prefs['MCForceShowCloudConfigurationUI'])
 
