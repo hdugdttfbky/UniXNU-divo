@@ -154,7 +154,8 @@ def main():
     if a.gui:
         # PSCI SMP: multi-core A55/A76 bring-up (cpus=2..7), adapted to the
         # GT6 SweetCPU (0020-vermeer-boot-cpu-match log lines preserved).
-        for smp_patch in ('0065-sweet-smp-psci.patch', '0078-sweet-smp-8-cores.patch'):
+        for smp_patch in ('0065-sweet-smp-psci.patch', '0078-sweet-smp-8-cores.patch',
+                          '0079-pe-fiq-gicr-stride.patch'):
             shutil.copyfile(Path(__file__).resolve().parents[1]/'ios16'/smp_patch, a.out/smp_patch)
         # Complete GUI logging consumes the service-image sampler even when
         # the optional physical touch driver is omitted.

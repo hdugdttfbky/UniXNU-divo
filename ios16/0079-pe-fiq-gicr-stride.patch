@@ -1,0 +1,44 @@
+--- a/pexpert/arm/pe_fiq.c
++++ b/pexpert/arm/pe_fiq.c
+@@ -25,6 +25,12 @@
+ static vm_offset_t gicd_base;
+ static vm_offset_t gicr_base;
+ static vm_offset_t gicr_size;
++#if defined(SWEET)
++/* GT6 (SM8650) GICR frames are at the device tree's stride (0x40000);
++ * Apple's default GICR_PE_SIZE (0x20000) makes a secondary core read an
++ * invalid redistributor frame and abort in PE_init_cpu()/pe_init_fiq(). */
++static vm_offset_t gicr_pe_stride = GICR_PE_SIZE;
++#endif
+ 
+ static uint32_t
+ _gic_read32(vm_offset_t addr)
+@@ -56,7 +62,11 @@
+ 	// We only care about aff1 and aff0
+ 	uint32_t phys_id = __builtin_arm_rsr64("MPIDR_EL1") & (MPIDR_AFF1_MASK | MPIDR_AFF0_MASK);
+ 
++#if defined(SWEET)
++	for (vm_offset_t offset = 0; offset < gicr_size; offset += gicr_pe_stride) {
++#else
+ 	for (vm_offset_t offset = 0; offset < gicr_size; offset += GICR_PE_SIZE) {
++#endif
+ 		vm_offset_t gicr_pe_base = gicr_base + offset;
+ 		uint64_t gicr_typer = gicr_read64(GICR_TYPER);
+ 		uint32_t aff_value = (uint32_t) (gicr_typer >> GICR_TYPER_AFFINITY_VALUE_SHIFT) & (MPIDR_AFF1_MASK | MPIDR_AFF0_MASK);
+@@ -141,6 +151,16 @@
+ 		}
+ 
+ 		gicr_size = gicr_size_prop;
++#if defined(SWEET)
++		{
++			void const *stride_prop;
++			unsigned int stride_size;
++			if (SecureDTGetProperty(entry, "redistributor-stride", &stride_prop, &stride_size) == kSuccess &&
++			    stride_size >= sizeof(uint64_t) && *(const uint64_t *)stride_prop != 0) {
++				gicr_pe_stride = (vm_offset_t)*(const uint64_t *)stride_prop;
++			}
++		}
++#endif
+ 	}
+ 
+ 	// Find the redistributor for this processor
