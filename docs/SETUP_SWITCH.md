@@ -28,7 +28,7 @@ sudo python3 scripts/rebuild-ios16-userdata.py \
 
 这些字段参考本地 iOS16 `ios-sweet` 实现。每份 plist 在镜像内写入后读回验证，所有者和权限检查为 `501:501 / 0600`。`root.json` 记录 `skip_setup`，开启时另有 `setup_completion_seeded=true` 及偏好改动摘要。
 
-实机使用该 userdata 后，曾先显示 Apple Logo，随后进入 “Software Update Complete”，点击 Continue 后仍要求连接网络或 Mac/PC。四份偏好没有完成本机激活状态处理，因此当前不能把 `--skip-setup` 描述为已验证可直接进入主屏。
+实机历史：早期版本曾停在 “Software Update Complete” → “Connect to Mac/PC”。2026-12-22 已补齐原生激活容器/记录与 loader-v8（见 docs/IOS16_HOMESCREEN.md），实机直接从进度条进入主屏幕；详见 `docs/SETUP_SWITCH_UPDATE.md`。
 
 `scripts/make-ios16-adt.py --development-setup` 另提供显式启用的实验开发板路径，必须与 `--gui`、原有 `--product-adt` 及其他所需参数一起使用。省略该参数时，生成器不会写入以下四个 `/chosen` 属性：
 
