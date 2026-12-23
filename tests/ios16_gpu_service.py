@@ -382,7 +382,7 @@ with tempfile.TemporaryDirectory() as folder:
     subprocess.run([os.environ.get('CXX','c++'),'-std=c++17','-Wall','-Wextra','-Werror',
                     '-fsanitize=address,undefined','-pthread','-DGG_HOST_TEST',
                     '-DGG_GUNYAH_SHARE_STANDALONE',*include_flags(ROOT),
-                    str(test),str(ROOT / 'ios16/gpu/divo_gpu_stack.c'),
+                    str(test),'-x','c++',str(ROOT / 'ios16/gpu/divo_gpu_stack.c'),
                     str(ROOT / 'ios16/gpu/divo_gpu_gunyah_share.c'),
                     '-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
