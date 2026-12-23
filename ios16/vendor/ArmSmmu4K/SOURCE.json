@@ -56,7 +56,7 @@
     },
     {
       "file": "ArmSmmu4KMmio.h",
-      "sha256": "fgt652cf67de969e8e741c0195496949f2c62b418d973e4d71a02f18ab83109"
+      "sha256": "face552cf67de969e8e741c0195496949f2c62b418d973e4d71a02f18ab83109"
     },
     {
       "file": "ArmSmmu4KMmio.c",
