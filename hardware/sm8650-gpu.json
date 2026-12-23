@@ -224,8 +224,8 @@
     {
       "name": "gen70900_zap.mbn",
       "size": 12088,
-      "sha256": "a32349cc15ede062686a3c5c19c2de5f9a74c7a805b0ca4ae7d3ccf6982c4c87",
-      "source": "vendor.img:/firmware/gen70900_zap.mbn"
+      "sha256": "0c1c45108a82ffb1d211369e2e8cf8f4359942289922b1c992574c11333f4887",
+      "source": "vendor.img:/firmware/gen70900_zap.mbn (RMX3800 17.0.1.200)"
     },
     {
       "name": "gmu_gen70900.bin",
