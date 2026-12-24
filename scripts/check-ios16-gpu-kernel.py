@@ -34,8 +34,8 @@ MARKERS = (
 )
 SYMBOLS = tuple('_divo_gpu_' + name for name in (
     'power_acquire', 'power_release', 'smmu_start', 'smmu_stop',
-    'gmu_load', 'gmu_start', 'log_event', 'terminal', 'qmp_available', 'cache_publish',
-    'ipcc_claim', 'ipcc_owns', 'ipcc_release',
+    'gmu_load', 'gmu_start', 'log_event', 'terminal', 'cache_publish',
+    'platform_qmp_available',
     'fence_register', 'fence_ipcc_claim', 'fence_ipcc_owns',
 )) + ('_ggh_hvc_probe_compatibility','_ggh_hvc_valid','_ggh_hvc_send','_ggh_hvc_recv',
       '_ggh_hvc_doorbell_valid','_ggh_hvc_doorbell_read_clean',
@@ -47,7 +47,8 @@ SYMBOLS = tuple('_divo_gpu_' + name for name in (
       '_divo_gpu_gunyah_irq_invalidate','_divo_gpu_gunyah_irq_dispatch',
       '_divo_gpu_gunyah_irq_handler_registered','_divo_gpu_gunyah_irq_controller_changed',
       '_ggown_init','_ggown_bootstrap','_ggown_probe','_ggown_poll',
-      '_ggown_copy_snapshot','_ggown_get_status','_ggown_get_channel','_ggown_invalidate')
+      '_ggown_copy_snapshot','_ggown_get_status','_ggown_get_channel','_ggown_invalidate',
+      '_gpr_global_legacy_ipcc_claim','_gpr_global_legacy_ipcc_owns','_gpr_global_legacy_ipcc_release')
 
 
 def linked_functions(kernel):
