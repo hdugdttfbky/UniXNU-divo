@@ -384,6 +384,7 @@ static IOBufferMemoryDescriptor *gpuAllocateHostMemory(size_t bytes,bool shared=
         (shared?kIOMapWriteCombineCache:kIOMapCopybackCache),bytes,0x4000);
 }
 
+static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }
 static bool gpuHostRangeValid(const void *cpu,uint64_t pa,uint64_t contiguous,size_t bytes)
 {
     const uint64_t limit=1ULL<<36;
@@ -724,7 +725,6 @@ void DivoGPU::reportStatus()
     }
 }
 
-static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }
 void DivoGPU::hfiCommand(unsigned requests)
 {
     if(!hostPrepared || mode!=3)return;
