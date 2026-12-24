@@ -183,7 +183,7 @@ ggfn_status(const struct ggfn_state *s, struct ggfn_status *out)
 }
 #endif
 
-#if defined(ARM64_BOARD_CONFIG_SWEET) && !defined(GG_FENCE_NATIVE_STANDALONE)
+#if defined(ARM64_BOARD_CONFIG_SWEET) && !defined(GG_FENCE_NATIVE_STANDALONE) && defined(__cplusplus)
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOMemoryMap.h>
@@ -192,9 +192,7 @@ ggfn_status(const struct ggfn_state *s, struct ggfn_status *out)
  * kIOMapInhibitCache selects the arm pmap's attr index 1 (Normal NC) instead of
  * a write-back or write-combining leaf. Both the descriptor and the map object
  * stay retained until reboot: there is deliberately no release path. */
-#ifdef __cplusplus
 extern "C" {
-#endif
 int
 divo_gpu_fence_native_map(void *cookie, const struct ggfc_envelope *envelope,
     struct ggfc_mapping *out)
@@ -257,7 +255,5 @@ divo_gpu_fence_native_audit(void *cookie, const struct ggfc_envelope *envelope,
 	out->proofs = GGFC_AUDIT_REQUIRED;
 	return 1;
 }
-#ifdef __cplusplus
-}
-#endif
+} /* extern "C" */
 #endif

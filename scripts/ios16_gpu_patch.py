@@ -7,7 +7,7 @@ import difflib
 def gpu_patch(out, root):
     platform_patch(out, root)
     # Anchor on AMFI, present in every GUI profile, regardless of Wi-Fi selection.
-    units = [p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.c'))]
+    units = [p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.c')) if p.name != 'divo_gpu_fence_native.c']
     added = ['iokit/Kernel/arm/DivoGPU.cpp                                   optional iokitcpp\n']
     added += ['iokit/Kernel/arm/'+name+' optional iokitcpp\n' for name in units]
     patch = ('--- a/iokit/conf/files.arm64\n+++ b/iokit/conf/files.arm64\n'
@@ -26,7 +26,7 @@ def gpu_patch(out, root):
              '+    "     \'IOMatchCategory\' = DivoGPU;"\n'
              '+    "   },"\n'
              '     "   {"\n')
-    names = ['DivoGPU.cpp', *units, *[p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.h'))]]
+    names = ['DivoGPU.cpp', 'divo_gpu_fence_native.c', *units, *[p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.h'))]]
     sources = {name: source_path(root, name).read_text() for name in names}
     sources["divo_gpu_gunyah_report.h"] = (root/"uefi-overlay/Platforms/OnePlus/divoPkg/Drivers/DivoInitrdDxe/GpuGunyahReport.h").read_text()
     for path in sorted((root/'ios16/vendor/ArmSmmu4K').glob('*')):
