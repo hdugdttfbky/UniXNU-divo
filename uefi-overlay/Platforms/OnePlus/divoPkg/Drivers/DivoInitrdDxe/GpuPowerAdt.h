@@ -69,7 +69,7 @@ static int gpa_adt_node_read(struct gpa_adt_scan *s,unsigned depth,unsigned pare
     if(length>s->bytes-s->at)return 0;
     if(gpa_adt_key(s->data+property,"name")) {name=s->at;name_bytes=length;}
     if(!depth && gpa_adt_key(s->data+property,"physical-model"))
-      s->board=length==14 && gpa_adt_equal(s->data+s->at,(const UINT8 *)"realme GT6",14);
+      s->board=length>=11 && length<=14 && gpa_adt_equal(s->data+s->at,(const UINT8 *)"realme GT6",11);
     if(gpa_adt_key(s->data+property,s->report_key)) {
       if(has_candidate || length!=s->report_bytes)return 0;
       candidate=s->at;has_candidate=1;
