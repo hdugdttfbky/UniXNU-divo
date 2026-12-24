@@ -5,6 +5,7 @@ physical mapping or live sharing proof is installed. Published test heap state
 is reclaimed explicitly after each isolated fixture, never by production stop.
 """
 from pathlib import Path as _ModulePath
+import sys
 import sys as _module_sys
 _module_sys.path.insert(0, str(_ModulePath(__file__).resolve().parents[1] / "scripts"))
 from ios16_sources import include_flags
@@ -384,5 +385,7 @@ with tempfile.TemporaryDirectory(prefix='gpu-gunyah-runtime-') as folder:
                     *include_flags(ROOT), str(unit), '-o', str(binary)], check=True)
     environment = dict(os.environ)
     environment['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
-    environment['ASAN_OPTIONS'] = 'detect_leaks=1'
+    # Apple Clang ASan on macOS does not support LeakSanitizer; enable only on Linux.
+    if sys.platform.startswith('linux'):
+        environment['ASAN_OPTIONS'] = 'detect_leaks=1'
     subprocess.run([str(binary)], check=True, env=environment)
