@@ -1,3 +1,4 @@
+import sys
 """Compile production extraction against real libfdt, never a parser mock.
 
 Use --uefi for the actual Mu BaseFdtLib vendored sources. Without --uefi this
@@ -46,5 +47,7 @@ with tempfile.TemporaryDirectory(prefix='gpu-gunyah-fdt-') as folder:
         subprocess.run(['dtc', '-q', '-I', 'dts', '-O', 'dtb', '-o', str(board), str(args.dts)], check=True)
     environment = dict(os.environ)
     environment['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
-    environment['ASAN_OPTIONS'] = 'detect_leaks=1'
+    # Apple Clang ASan on macOS does not support LeakSanitizer; enable only on Linux.
+    if sys.platform.startswith('linux'):
+        environment['ASAN_OPTIONS'] = 'detect_leaks=1'
     subprocess.run([str(binary), *([str(board)] if board else [])], check=True, env=environment)
