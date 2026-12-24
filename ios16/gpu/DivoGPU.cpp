@@ -266,7 +266,15 @@ public:
     void stop(IOService *) override;
     void free() override;
 };
+/* The full service embeds ~44 KiB of isolated state, so it cannot be
+ * allocated through kalloc's 16 KiB Z_NOFAIL typed zone. Use a dedicated
+ * zalloc zone instead; zalloc permits elements up to 32 KiB, so the
+ * oversized state is held in a separate backing allocation. */
+#ifdef KERNEL_PRIVATE
+OSDefineMetaClassAndStructorsWithZone(DivoGPU, IOService, ZC_ZFREE_CLEARMEM)
+#else
 OSDefineMetaClassAndStructors(DivoGPU, IOService)
+#endif
 
 bool DivoGPU::init(OSDictionary *dictionary)
 {

@@ -154,7 +154,11 @@ def gunyah_irq_sources(source_texts: dict[str, str]) -> dict[str, str]:
     text = changed[name]
     anchor = '#include <pexpert/arm64/board_config.h>\n'
     text = _replace(text, anchor, anchor + '''#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-#include <arm/cpu_data_internal.h>
+/* pe_fiq.c is outside osfmk's exported-header search path, so use relative
+ * osfmk includes for cpu_data/ml_topology declarations instead of <arm/...>. */
+#include "../../osfmk/arm/cpu_data.h"
+#include "../../osfmk/arm/cpu_data_internal.h"
+#include "../../osfmk/arm/machine_routines.h"
 #include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
 static unsigned divo_gunyah_gic_initialized;
 static uint64_t divo_gunyah_gic_bytes;
