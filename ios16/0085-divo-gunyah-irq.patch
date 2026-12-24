@@ -28,15 +28,16 @@
  	int error;
  	DTEntry entry;
  
-@@ -156,5 +170,8 @@
- 		}
- #endif
- 	}
+@@ -98,6 +112,9 @@
+ 		uint64_t const gicd_size_prop = ((uint64_t const *) prop)[1];
+ 		uint64_t const gicr_base_prop = ((uint64_t const *) prop)[2];
+ 		uint64_t const gicr_size_prop = ((uint64_t const *) prop)[3];
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-+	divo_gunyah_gic_bytes = gicd_size_prop;
++		divo_gunyah_gic_bytes = gicd_size_prop;
 +#endif
  
- 	// Find the redistributor for this processor
+ 		// Find GICD base address
+ 		gicd_base = ml_io_map(soc_base_phys + gicd_base_prop, gicd_size_prop);
 @@ -213,6 +230,7 @@
  	}
  	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);

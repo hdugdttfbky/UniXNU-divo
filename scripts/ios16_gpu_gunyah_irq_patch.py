@@ -167,7 +167,7 @@ extern uint64_t divo_gunyah_gic_bytes;
 	divo_gpu_gunyah_irq_controller_changed();
 #endif
 	int error;''', name)
-    anchor = '\t\tgicr_size = gicr_size_prop;'
+    anchor = '\t\tuint64_t const gicd_size_prop = ((uint64_t const *) prop)[1];'
     text = _replace(text, anchor, anchor + '''
 #if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
 		divo_gunyah_gic_bytes = gicd_size_prop;
