@@ -534,6 +534,7 @@ int main(int argc,char **argv) {
     puts("Actual GPU devCommand: RAM/UCODE, memstore, IPC exclusion, registered fence import/live epochs, paired provider ownership, publication/TLBI failure retention and quarantine passed (synthetic provider; no controller)");
 }
 '''
+fixture = fixture.replace('static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }', '')
 fixture = fixture.replace('__asm__ volatile("dsb sy" ::: "memory")', '__sync_synchronize()')
 with tempfile.TemporaryDirectory(prefix="gpu-dev-runtime-") as folder:
     path = Path(folder)
