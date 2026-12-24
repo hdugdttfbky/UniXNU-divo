@@ -27,10 +27,10 @@
  		}
  
  		gicr_size = gicr_size_prop;
-+#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-+		divo_gunyah_gic_bytes = gicd_size_prop;
-+#endif
  	}
++#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
++	divo_gunyah_gic_bytes = gicd_size_prop;
++#endif
  
  	// Find the redistributor for this processor
 @@ -213,6 +225,7 @@
