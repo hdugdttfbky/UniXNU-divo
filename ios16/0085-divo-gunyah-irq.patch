@@ -1,12 +1,10 @@
 --- a/pexpert/arm/pe_fiq.c
 +++ b/pexpert/arm/pe_fiq.c
-@@ -11,6 +11,19 @@
+@@ -11,6 +11,17 @@
  #include <machine/machine_routines.h>
  #include <pexpert/device_tree.h>
  #include <pexpert/arm64/board_config.h>
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-+/* pe_fiq.c is outside osfmk's exported-header search path, so use relative
-+ * osfmk includes for cpu_data/ml_topology declarations instead of <arm/...>. */
 +#include "../../osfmk/arm/cpu_data.h"
 +#include "../../osfmk/arm/cpu_data_internal.h"
 +#include "../../osfmk/arm/machine_routines.h"
@@ -20,7 +18,7 @@
  
  
  #if HAS_GIC_V3
-@@ -76,6 +89,9 @@
+@@ -76,6 +87,9 @@
  void
  pe_init_fiq()
  {
@@ -30,7 +28,7 @@
  	int error;
  	DTEntry entry;
  
-@@ -156,5 +174,8 @@
+@@ -156,5 +172,8 @@
  		}
  #endif
  	}
@@ -39,7 +37,7 @@
 +#endif
  
  	// Find the redistributor for this processor
-@@ -213,6 +232,7 @@
+@@ -213,6 +230,7 @@
  	}
  	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);
  	__builtin_arm_isb(ISB_SY);
@@ -47,7 +45,7 @@
  #else
  	// Enable the forwarding of the vtimer interrupt
  	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
-@@ -228,3 +248,113 @@
+@@ -228,3 +246,113 @@
  {
  }
  #endif
@@ -163,7 +161,7 @@
 +#endif
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -55,6 +62,9 @@
+@@ -55,6 +60,9 @@
  #include <pexpert/arm/protos.h>
  #include <pexpert/arm64/apple_arm64_regs.h>
  #include <pexpert/arm64/board_config.h>
@@ -173,7 +171,7 @@
  
  #include <vm/vm_page.h>
  #include <vm/pmap.h>
-@@ -1882,7 +1892,7 @@
+@@ -1882,7 +1890,7 @@
  		cpu_signal_handler();
  	} else {
  		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
@@ -184,7 +182,7 @@
  			    cdp->interrupt_nub,
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -33,6 +40,10 @@
+@@ -33,6 +38,10 @@
  #include <arm/cpuid.h>
  #include <arm/cpu_data.h>
  #include <arm/cpu_data_internal.h>
@@ -195,7 +193,7 @@
  #include <arm/caches_internal.h>
  #include <arm/misc_protos.h>
  #include <arm/machdep_call.h>
-@@ -810,6 +821,11 @@
+@@ -810,6 +819,11 @@
  
  	current_state = ml_set_interrupts_enabled(FALSE);
  	cpu_data_ptr = getCpuDatap();

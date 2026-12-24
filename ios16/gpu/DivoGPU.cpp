@@ -382,6 +382,7 @@ bool DivoGPU::loadFirmware(struct gg_pack *pack)
     return true;
 }
 
+static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }
 static IOBufferMemoryDescriptor *gpuAllocateHostMemory(size_t bytes,bool shared=false)
 {
     /* InhibitCache is Device memory on arm64: bzero's DC ZVA faults even
@@ -732,7 +733,6 @@ void DivoGPU::reportStatus()
     }
 }
 
-static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }
 void DivoGPU::hfiCommand(unsigned requests)
 {
     if(!hostPrepared || mode!=3)return;
