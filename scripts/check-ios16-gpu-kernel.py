@@ -35,9 +35,9 @@ MARKERS = (
 SYMBOLS = tuple('_divo_gpu_' + name for name in (
     'power_acquire', 'power_release', 'smmu_start', 'smmu_stop',
     'gmu_load', 'gmu_start', 'log_event', 'terminal', 'cache_publish',
-    'platform_qmp_available',
     'fence_register', 'fence_ipcc_claim', 'fence_ipcc_owns',
-)) + ('_ggh_hvc_probe_compatibility','_ggh_hvc_valid','_ggh_hvc_send','_ggh_hvc_recv',
+)) + ('_divo_platform_qmp_available',
+      '_ggh_hvc_probe_compatibility','_ggh_hvc_valid','_ggh_hvc_send','_ggh_hvc_recv',
       '_ggh_hvc_doorbell_valid','_ggh_hvc_doorbell_read_clean',
       '_ggrs_init','_ggrs_init_hvc','_ggrs_probe','_ggrs_notification',
       '_ggrs_invalidate','_ggrs_copy_snapshot','_ggrs_poll',
