@@ -5,15 +5,15 @@
  #include <pexpert/device_tree.h>
  #include <pexpert/arm64/board_config.h>
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-+#include <arm/cpu_data.h>
-+#include <arm/cpu_data_internal.h>
-+#include <arm/machine_routines.h>
++/* pe_fiq.c compiles without osfmk/arm exported headers; the topology,
++ * cpu_data and interrupt-state residency check lives in machine_routines.c. */
 +#include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
 +#endif
 + 
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-+static unsigned divo_gunyah_gic_initialized;
-+static uint64_t divo_gunyah_gic_bytes;
++extern unsigned divo_gunyah_gic_initialized;
++extern uint64_t divo_gunyah_gic_bytes;
++extern int divo_gpu_gunyah_irq_uncontended(void);
 +#endif
  
  
@@ -28,7 +28,7 @@
  	int error;
  	DTEntry entry;
  
-@@ -156,5 +172,8 @@
+@@ -156,5 +170,8 @@
  		}
  #endif
  	}
@@ -45,7 +45,7 @@
  #else
  	// Enable the forwarding of the vtimer interrupt
  	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
-@@ -228,3 +246,113 @@
+@@ -228,3 +246,111 @@
  {
  }
  #endif
@@ -76,12 +76,10 @@
 +}
 +static int divo_gunyah_gic_uncontended(void *cookie)
 +{
-+	const ml_topology_info_t *topology = ml_get_topology_info();
 +	(void)cookie;
 +	return divo_gunyah_gic_initialized && gicd_base &&
-+	    divo_gunyah_gic_bytes >= GGIRQ_REG_BYTES && topology &&
-+	    topology->num_cpus == 1 && getCpuDatap() == &BootCpuData &&
-+	    !ml_at_interrupt_context() && !getCpuDatap()->interrupt_handler;
++	    divo_gunyah_gic_bytes >= GGIRQ_REG_BYTES &&
++	    divo_gpu_gunyah_irq_uncontended();
 +}
 +static struct ggirq_io divo_gunyah_gic_io(void)
 +{
@@ -161,7 +159,7 @@
 +#endif
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -55,6 +60,9 @@
+@@ -55,6 +181,9 @@
  #include <pexpert/arm/protos.h>
  #include <pexpert/arm64/apple_arm64_regs.h>
  #include <pexpert/arm64/board_config.h>
@@ -171,7 +169,7 @@
  
  #include <vm/vm_page.h>
  #include <vm/pmap.h>
-@@ -1882,7 +1890,7 @@
+@@ -1882,7 +2011,7 @@
  		cpu_signal_handler();
  	} else {
  		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
@@ -182,18 +180,25 @@
  			    cdp->interrupt_nub,
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -33,6 +38,10 @@
+@@ -33,6 +162,17 @@
  #include <arm/cpuid.h>
  #include <arm/cpu_data.h>
  #include <arm/cpu_data_internal.h>
 +#include <pexpert/arm64/board_config.h>
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
 +#include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
++int divo_gpu_gunyah_irq_uncontended(void)
++{
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	return topology && topology->num_cpus == 1 &&
++	    getCpuDatap() == &BootCpuData &&
++	    !ml_at_interrupt_context() && !getCpuDatap()->interrupt_handler;
++}
 +#endif
  #include <arm/caches_internal.h>
  #include <arm/misc_protos.h>
  #include <arm/machdep_call.h>
-@@ -810,6 +819,11 @@
+@@ -810,6 +950,11 @@
  
  	current_state = ml_set_interrupts_enabled(FALSE);
  	cpu_data_ptr = getCpuDatap();

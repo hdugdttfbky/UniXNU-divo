@@ -39,6 +39,11 @@ extern void absolutetime_to_nanoseconds(uint64_t, uint64_t *);
 extern uintptr_t gicd_base;
 extern unsigned divo_gunyah_gic_initialized;
 extern uint64_t divo_gunyah_gic_bytes;
+int divo_gpu_gunyah_irq_uncontended(void)
+{
+    return ml_get_topology_info()->num_cpus == 1 && getCpuDatap() == &BootCpuData &&
+        !ml_at_interrupt_context() && !getCpuDatap()->interrupt_handler;
+}
 static uint32_t gicd_read32(unsigned offset)
 {return *(volatile uint32_t *)(gicd_base + offset);}
 static void gicd_write32(unsigned offset, uint32_t value)
@@ -58,6 +63,11 @@ static uint64_t divo_gunyah_gic_bytes = sizeof(regs);
 static cpu_data_t *getCpuDatap(void) { return boot_cpu ? &BootCpuData : &otherCpuData; }
 static const ml_topology_info_t *ml_get_topology_info(void) { return &topology; }
 static int ml_at_interrupt_context(void) { return 0; }
+int divo_gpu_gunyah_irq_uncontended(void)
+{
+    return ml_get_topology_info()->num_cpus == 1 && getCpuDatap() == &BootCpuData &&
+        !ml_at_interrupt_context() && !getCpuDatap()->interrupt_handler;
+}
 static boolean_t ml_set_interrupts_enabled(boolean_t value)
 {unsigned old = irq_enabled; irq_enabled = !!value; return old;}
 static uint64_t mach_absolute_time(void) { return 0; }

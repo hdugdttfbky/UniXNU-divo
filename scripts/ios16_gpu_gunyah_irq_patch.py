@@ -56,12 +56,10 @@ static uint64_t divo_gunyah_gic_now(void *cookie)
 }
 static int divo_gunyah_gic_uncontended(void *cookie)
 {
-	const ml_topology_info_t *topology = ml_get_topology_info();
 	(void)cookie;
 	return divo_gunyah_gic_initialized && gicd_base &&
-	    divo_gunyah_gic_bytes >= GGIRQ_REG_BYTES && topology &&
-	    topology->num_cpus == 1 && getCpuDatap() == &BootCpuData &&
-	    !ml_at_interrupt_context() && !getCpuDatap()->interrupt_handler;
+	    divo_gunyah_gic_bytes >= GGIRQ_REG_BYTES &&
+	    divo_gpu_gunyah_irq_uncontended();
 }
 static struct ggirq_io divo_gunyah_gic_io(void)
 {
@@ -154,12 +152,12 @@ def gunyah_irq_sources(source_texts: dict[str, str]) -> dict[str, str]:
     text = changed[name]
     anchor = '#include <pexpert/arm64/board_config.h>\n'
     text = _replace(text, anchor, anchor + '''#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-#include <arm/cpu_data.h>
-#include <arm/cpu_data_internal.h>
-#include <arm/machine_routines.h>
+/* pe_fiq.c compiles without osfmk/arm exported headers; the topology,
+ * cpu_data and interrupt-state residency check lives in machine_routines.c. */
 #include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
-static unsigned divo_gunyah_gic_initialized;
-static uint64_t divo_gunyah_gic_bytes;
+extern int divo_gpu_gunyah_irq_uncontended(void);
+extern unsigned divo_gunyah_gic_initialized;
+extern uint64_t divo_gunyah_gic_bytes;
 #endif
 ''', name)
     anchor = 'pe_init_fiq()\n{\n\tint error;'
@@ -195,6 +193,13 @@ static uint64_t divo_gunyah_gic_bytes;
     changed[name] = _replace(changed[name], anchor, anchor + '''#include <pexpert/arm64/board_config.h>
 #if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
 #include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
+int divo_gpu_gunyah_irq_uncontended(void)
+{
+	const ml_topology_info_t *topology = ml_get_topology_info();
+	return topology && topology->num_cpus == 1 &&
+	    getCpuDatap() == &BootCpuData &&
+	    !ml_at_interrupt_context() && !getCpuDatap()->interrupt_handler;
+}
 #endif
 ''', name)
     anchor = '\tcurrent_state = ml_set_interrupts_enabled(FALSE);\n\tcpu_data_ptr = getCpuDatap();'
