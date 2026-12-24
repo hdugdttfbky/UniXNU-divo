@@ -156,8 +156,8 @@ def gunyah_irq_sources(source_texts: dict[str, str]) -> dict[str, str]:
  * cpu_data and interrupt-state residency check lives in machine_routines.c. */
 #include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
 extern int divo_gpu_gunyah_irq_uncontended(void);
-extern unsigned divo_gunyah_gic_initialized;
-extern uint64_t divo_gunyah_gic_bytes;
+static unsigned divo_gunyah_gic_initialized;
+static uint64_t divo_gunyah_gic_bytes;
 #endif
 ''', name)
     anchor = 'pe_init_fiq()\n{\n\tint error;'

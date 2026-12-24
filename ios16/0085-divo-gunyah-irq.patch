@@ -11,8 +11,8 @@
 +#endif
 + 
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
-+extern unsigned divo_gunyah_gic_initialized;
-+extern uint64_t divo_gunyah_gic_bytes;
++static unsigned divo_gunyah_gic_initialized;
++static uint64_t divo_gunyah_gic_bytes;
 +extern int divo_gpu_gunyah_irq_uncontended(void);
 +#endif
  
