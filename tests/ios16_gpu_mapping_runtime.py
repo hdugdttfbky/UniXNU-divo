@@ -293,7 +293,7 @@ int main() {
     puts("Actual GPU mapping methods: all 33792 pool/alias pages, captured flags, UCODE, noncontiguous chunks, firmware/HFI preservation, stale roots, cache/TLB failure quarantine passed");
 }
 '''
-fixture = fixture.replace('__asm__ volatile("dsb sy" ::: "memory")', '__sync_synchronize()')
+fixture = fixture.replace('static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }', '')
 with tempfile.TemporaryDirectory(prefix="gpu-mapping-runtime-") as folder:
     path = Path(folder)
     (path / "mapping.cpp").write_text(fixture)
