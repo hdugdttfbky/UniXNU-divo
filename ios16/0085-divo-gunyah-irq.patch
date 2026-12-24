@@ -1,6 +1,6 @@
 --- a/pexpert/arm/pe_fiq.c
 +++ b/pexpert/arm/pe_fiq.c
-@@ -11,6 +11,12 @@
+@@ -11,6 +11,19 @@
  #include <machine/machine_routines.h>
  #include <pexpert/device_tree.h>
  #include <pexpert/arm64/board_config.h>
@@ -11,13 +11,16 @@
 +#include "../../osfmk/arm/cpu_data_internal.h"
 +#include "../../osfmk/arm/machine_routines.h"
 +#include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
++#endif
++ 
++#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
 +static unsigned divo_gunyah_gic_initialized;
 +static uint64_t divo_gunyah_gic_bytes;
 +#endif
  
  
  #if HAS_GIC_V3
-@@ -76,6 +82,9 @@
+@@ -76,6 +89,9 @@
  void
  pe_init_fiq()
  {
@@ -27,7 +30,7 @@
  	int error;
  	DTEntry entry;
  
-@@ -156,5 +167,8 @@
+@@ -156,5 +174,8 @@
  		}
  #endif
  	}
@@ -36,7 +39,7 @@
 +#endif
  
  	// Find the redistributor for this processor
-@@ -213,6 +225,7 @@
+@@ -213,6 +232,7 @@
  	}
  	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);
  	__builtin_arm_isb(ISB_SY);
@@ -44,7 +47,7 @@
  #else
  	// Enable the forwarding of the vtimer interrupt
  	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
-@@ -228,3 +241,113 @@
+@@ -228,4 +248,114 @@
  {
  }
  #endif
@@ -170,7 +173,7 @@
  
  #include <vm/vm_page.h>
  #include <vm/pmap.h>
-@@ -1882,7 +1885,7 @@
+@@ -1882,8 +1885,8 @@
  		cpu_signal_handler();
  	} else {
  		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
