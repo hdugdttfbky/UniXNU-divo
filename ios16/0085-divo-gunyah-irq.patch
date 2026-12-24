@@ -23,10 +23,9 @@
  	int error;
  	DTEntry entry;
  
-@@ -141,6 +150,9 @@
+@@ -156,5 +167,8 @@
  		}
- 
- 		gicr_size = gicr_size_prop;
+ #endif
  	}
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
 +	divo_gunyah_gic_bytes = gicd_size_prop;
