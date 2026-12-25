@@ -44,12 +44,19 @@ int main(void)
         else if(i==18)bad.flags|=GPP_QMP_UNCERTAIN;
         else if(i==19)bad.confirmed&=~(1u<<12);
         /* Only the CXO branch has a plain BRANCH_HALT; a halted voted branch
-         * (GMU, memnoc, DVM, hub, SMMU) is accepted, and AHB/AXI raw CBCR is
-         * not part of the handoff proof. */
+         * (GMU, memnoc, DVM, SMMU) is accepted, and AHB/AXI/HUB (AON) raw CBCR
+         * is not part of the handoff proof. */
         else if(i==20)bad.values[4]|=0x80000000u;
         else bad.retained=0;
         gpp_report_seal(&bad);
         assert(!ggph_decode(&bad,sizeof(bad),&out));
+    }
+    /* HUB is an AON branch: CBCR reads 0 after a successful enable. */
+    {
+        struct gpp_report hub=prepared();
+        hub.values[9]=0;
+        gpp_report_seal(&hub);
+        assert(ggph_decode(&hub,sizeof(hub),&out)==GGPH_PREPARED);
     }
     r=prepared();r.flags&=~GPP_READY;r.code=GPP_ERR_ACD;r.phase=GPP_PHASE_ACD;
     r.firmware_status=UINT64_C(0x8000000000000012);

@@ -33,14 +33,15 @@ static inline unsigned ggph_decode(const void *bytes,unsigned length,struct gpp_
         for(i=0;i<=11;i++)if(r.values[i]==0xffffffffu)return GGPH_INVALID;
         /* Register slots: 3 GMU, 4 CXO, 5 AXI, 6 MEMNOC, 7 DVM, 8 AHB,
          * 9 HUB, 10 SMMU. Only CXO is a plain BRANCH_HALT branch in the pinned
-         * gpucc-pineapple tables. The GMU, hub, SMMU vote, memnoc and DVM
-         * branches are BRANCH_HALT_VOTED, so the vote bit is the strongest
-         * provider-observable proof. AXI (HALT_SKIP) and AHB (HALT_DELAY) are
-         * confirmed by the provider's accepted enable; their raw CBCR is not
-         * required and AHB reads 0 on this board after a successful enable.
+         * gpucc-pineapple tables. The GMU, SMMU vote, memnoc and DVM branches
+         * are BRANCH_HALT_VOTED, so the vote bit is the strongest
+         * provider-observable proof. AXI (HALT_SKIP), AHB (HALT_DELAY) and the
+         * HUB AON branch (clk_branch2_aon_ops, no halt wait; CBCR reads 0 on
+         * this board) are confirmed by the provider's accepted enable; their
+         * raw CBCR is not required.
          */
         for(i=3;i<=10;i++) {
-            if(i==5 || i==8)continue;
+            if(i==5 || i==8 || i==9)continue;
             if((r.values[i]&(i==4?0x80000001u:1u))!=1)return GGPH_INVALID;
         }
     } else if(r.code==GPP_OK)return GGPH_INVALID;
