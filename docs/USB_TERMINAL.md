@@ -45,6 +45,7 @@ scripts\debug-terminal.cmd --port COM21
 | `audio.map` | 固定的 ADSP／LPASS、中断、SIA9177／WCD939x 与 DMA 映射证据；不读取或写入寄存器 |
 | `gpu.status` | GPU 准备阶段、固件校验、RAM／未激活页表数量和最近一次观察；未编译或未启用服务时明确报告 unavailable |
 | `gpu.observe` | 向 GPU 工作线程提交一次有前置门控的只读电源／SMMU 观察，随后输出状态；不使能时钟、电源或 DMA |
+| `gpu.smmu` | 模式 3 下向 GPU 工作线程提交一次常驻 SMMU 配置：GPU SID 0（bank 0/slot 1/ASID 0x752）与 GMU SID 5（bank 2/slot 0/ASID 0x750）；一次成功后保持到 stop 或隔离；不能周期轮询 |
 
 这些命令通过 `prepare-ios16.py` 纳入 base/GUI 补丁；CMD 工具及守护进程源码也随 profile 输出。
 
