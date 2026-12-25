@@ -27,7 +27,7 @@
 | GMU TCM 写入/回读 | 实机 135 个字全部写入并读回，实验后恢复原厂 TCM | 通 |
 | Gunyah HVC/RM 查询会话 | 七步只读查询、分片、epoch、空闲 pump 离线通过；实机只有 boot FDT 资源提取 | 部分 |
 | carveout `0xd4e23000/0x2dd000` 共享事务 | `MEM_SHARE`+`MEM_LOOKUP` 顺序离线通过；未接进 worker，无 share 快照 | 部分 |
-| GPU SMMU SID 5 上下文 | 实机配置、CM3 经 SMMU 读写、未映射翻译故障、撤销后恢复 | 部分（非常驻） |
+| GPU SMMU SID 5 + GPU SID 0 上下文 | 常驻配置：SID0→bank0/slot1/ASID 0x752，SID5→bank2/slot0/ASID 0x750（mode 3）；撤销路径保留 | 部分（常驻，故障处理待接） |
 | GMU START / HFI 初始化 | warmboot 查询、性能/带宽表、`CORE_FW_START` 均 ACK；**START 停在首个 SCRATCH 分配请求** | 部分 |
 | AQE / NOP / CP 提交 | NOP 无 ACK；首个 `CP_INIT` 后 CDC 消失、进入 `05c6:900e`，原因未定，CP 入口已禁用 | 未通 |
 | hardware fence / CTX0 / 相邻页授权 | 只有布局、解码与 provider 注册接口 | 未通 |
@@ -64,7 +64,7 @@ CP 侧另有独立问题：900E 之前的寄存器初始化只做了部分 `gen7
 | `GGSK_POWER` | power-lease | 设备 | `GGSK_BOOT`+`GGSK_HOST_MEMORY` | 部分 | `divo_gpu_power_control.h`（`gg_power_ops`） | CX 开启、GMU 625 MHz/hub 200 MHz/SMMU 票使能、CM3 复位保持、租约独占 | 写 XNU 运行时 AOP/ClockDxe 后端，UEFI 报告不能当运行时函数 |
 | `GGSK_GUNYAH` | gunyah-channel | 设备 | `GGSK_BOOT` | 部分 | `divo_gpu_gunyah_{hvc,rm,queries,session,owner,irq}.h` | 动态 self/peer VMID、peer READY、独占 TX/RX capability、IRQ 租约、epoch 匹配 | 让 worker 常驻持有 `ggown_state` 并对外提供租约句柄 |
 | `GGSK_SHARE` | share | 设备 | `GGSK_GUNYAH`+`GGSK_HOST_MEMORY` | 部分 | `divo_gpu_gunyah_share.h` | `MEM_SHARE` 后 `MEM_LOOKUP` 返回同一 parcel，self/peer RW、label5、peer READY | 把 share 快照接进 worker，作为 `ggfn_import` 的输入 |
-| `GGSK_SMMU` | smmu-active | 设备 | `GGSK_POWER`+`GGSK_HOST_MEMORY` | 部分 | `divo_gpu_smmu.h`、`vendor/ArmSmmu4K` | SID 5 与 GPU bank 0/1（vendor 保留）配置读回、fault-on-unmatched、ACTLR/security、TLBI 完成 | 从"实验后撤销"改为"本驱动常驻持有"并加故障处理 |
+| `GGSK_SMMU` | smmu-active | 设备 | `GGSK_POWER`+`GGSK_HOST_MEMORY` | 部分 | `divo_gpu_smmu.h`、`divo_gpu_smmu_impl.h`、`vendor/ArmSmmu4K` | SID 5 与 GPU bank 0/1（vendor 保留）配置读回、fault-on-unmatched、ACTLR/security、TLBI 完成 | 常驻路径已接（mode 3 worker：两个上下文常驻、stop 时撤销、失败保留资源）；待补故障处理 |
 | `GGSK_GMU_LOAD` | gmu-load | 设备 | `GGSK_SMMU`+`GGSK_FIRMWARE`+`GGSK_HOST_MEMORY` | 部分 | `divo_gpu_gmu.h`、`divo_gpu_gmu_impl.h` | 复位保持下 TCM 逐字回读、普通 RAM 内容与 pack 一致、无陈旧 ready | 在 POVER/SMMU 常驻后跑一次端到端 load |
 | `GGSK_GMU_START` | gmu-start | 设备 | `GGSK_GMU_LOAD` | 未通 | 同上（`gg_gmu_start`） | 释放复位顺序正确、HFI transport ready、17 队列就绪、CM3 无 fault | 先解决 SCRATCH 应答，再谈 START 完成 ACK |
 | `GGSK_HFI` | hfi-client | 设备 | `GGSK_GMU_START` | 部分 | `divo_gpu_hfi.h`、`divo_gpu_hfi_alloc.h` | feature/performance/bandwidth/`CORE_FW_START` 均有带状态的 ACK；动态请求由自有映射应答 | 应答器已实现并过 21 组宿主用例；待接服务的 pool/映射后端 |

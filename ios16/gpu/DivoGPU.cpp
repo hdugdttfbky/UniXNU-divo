@@ -841,7 +841,6 @@ void DivoGPU::worker(void *cookie,wait_result_t)
     self->gunyahWorker=current_thread();
     if(!self->stopping) {
         __atomic_store_n(&gpuTerminal.stage,(unsigned)GGT_READY,__ATOMIC_RELEASE);
-        if(self->mode==3 && self->firmwarePowerState==GGPH_PREPARED)self->smmuConfigure();
         if(self->mode==2 || (self->mode==3 && self->firmwarePowerState==GGPH_PREPARED))self->observePower();
     }
     while(!self->stopping) {
@@ -855,6 +854,11 @@ void DivoGPU::worker(void *cookie,wait_result_t)
         if(requests&GGT_GMU_STATUS)self->gmuCommand(0);
         if(requests&GGT_STACK)self->stackPlan();
         if(requests&GGT_SHARE)self->shareCommand();
+        if(requests&GGT_SMMU) {
+            bool started=!self->smmuActive && self->smmuConfigure();
+            IOLog("DIVO GPU SMMU: command=gpu.smmu configured=%u active=%u\n",
+                started?1:0,self->smmuActive);
+        }
         if(requests&(GGT_COMMANDS&~(GGT_STATUS|GGT_OBSERVE|GGT_GMU_COMMANDS)))self->hfiCommand(requests);
         if(requests&GGT_OBSERVE) {
             IOLog("DIVO GPU: command=gpu.observe phase=begin device_writes=0\n");
