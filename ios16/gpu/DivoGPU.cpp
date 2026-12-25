@@ -801,6 +801,7 @@ void DivoGPU::hfiCommand(unsigned requests)
          * never sees the packet and the reply queue stays empty. */
         if(!e)platformWrite(0x3d7e650,1);
         IOLog("DIVO GPU HFI: query code=%d header=%#x property=125 doorbell_pending=%u\n",e,msg[0],!e);
+        if(!e) IOLog("DIVO GPU HFI: intr_rawinfo=%#x set=%#x clr=%#x en0=%#x hfi_status=%#x\n",platformRead(0x3d7e658),platformRead(0x3d7e650),platformRead(0x3d7e654),platformRead(0x3d7e65c),platformRead(0x3d7e600));
     }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;

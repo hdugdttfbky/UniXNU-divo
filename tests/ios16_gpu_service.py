@@ -122,6 +122,7 @@ public:
     bool bootGunyahCaptured=false;
     bool manualMemoryPinned=false,platformPoisoned=false,fenceMapped=false;
     void *gunyahWorker=nullptr;
+    uint32_t platformRead(uint64_t){return 0xffffffffu;}
     int auditFenceMappings(){platformPoisoned=true;return 8;}
     unsigned hfiIndex=0,hfiSequence=0,hfiLastHeader=0;
     /* HFI allocation glue: the real implementation header is compiled against
