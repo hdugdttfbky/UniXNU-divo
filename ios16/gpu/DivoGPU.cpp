@@ -796,6 +796,10 @@ void DivoGPU::hfiCommand(unsigned requests)
         uint32_t msg[3]={(hfiSequence<<20)|(3u<<8)|12u,125u,0u};
         int e=ggh_send(&io,msg,3);
         if(!e)hfiLastHeader=msg[0];
+        /* Vendor gen7_hfi_send rings GEN7_GMU_HOST2GMU_INTR_SET (0x1f994 ->
+         * phys 0x3d7e650) after publishing the queue. Without it the GMU
+         * never sees the packet and the reply queue stays empty. */
+        if(!e)platformWrite(0x3d7e650,1);
         IOLog("DIVO GPU HFI: query code=%d header=%#x property=125 doorbell_pending=%u\n",e,msg[0],!e);
     }
     if(requests&GGT_HFI_POLL) {

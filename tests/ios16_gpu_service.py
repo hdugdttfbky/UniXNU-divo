@@ -200,6 +200,7 @@ public:
     }
     void releaseResources(){assert(!inObservation);if(!manualMemoryPinned)++released;}
     void devCommand(const uint32_t *){}
+    void platformWrite(uint64_t a,uint32_t v){(void)a;(void)v;}
     void gunyahPeriodic(){}
     void stopGunyah(){}
     void hfiCommand(unsigned);
