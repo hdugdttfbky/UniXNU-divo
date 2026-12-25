@@ -96,6 +96,8 @@ public:
     IOBufferMemoryDescriptor *memstoreMemory=nullptr;
     uint32_t memstoreFlags=0;bool memstoreMapped=false;
     uint64_t gmuRoot=0,gpuRoot=0;
+    ArmSmmu4KConfig smmuGpuConfig={},smmuGmuConfig={};
+    ArmSmmu4KResult smmuGpuTables={},smmuGmuTables={};
     struct ggd_pool devPool={};bool manualMemoryPinned=true;
     bool devMappingsManaged=false,devUcode[GGD_MAX]={},platformPoisoned=false,fenceMapped=false;
     int auditFenceMappings(){return 6;}

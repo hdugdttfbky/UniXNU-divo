@@ -204,6 +204,13 @@ public:
     void stopGunyah(){}
     void hfiCommand(unsigned);
     int gmuCommand(unsigned){return 1;} /* IOKit + SID5 prerequisites absent */
+    /* Resident SMMU glue: the report/stop/worker calls are checked as
+     * no-ops here; the real adapter lives in divo_gpu_smmu_impl.h and the
+     * device fixture runs the real gg_smmu_start/stop in ios16_gpu_control.c. */
+    bool smmuActive=false,smmuConfigured=false,gmuActive=false;
+    bool smmuConfigure(){return smmuConfigured;}
+    void smmuStop(){smmuActive=false;}
+    void smmuReport(){}
     void reportStatus();void closeTerminal(unsigned);void stop(IOService *);
     static void worker(void *,wait_result_t);
 };

@@ -113,6 +113,8 @@ public:
     bool hostPrepared=false,manualMemoryPinned=true;
     uint64_t gmuRoot=0,gpuRoot=0;
     struct ggb_config gmuConfig;
+    ArmSmmu4KConfig smmuGpuConfig={},smmuGmuConfig={};
+    ArmSmmu4KResult smmuGpuTables={},smmuGmuTables={};
     struct gg_reservation gmuReservations[GG_FW_MAX_BLOCKS];
     ArmSmmu4KResult gmuSmmuBuild;
     IOBufferMemoryDescriptor *memstoreMemory=nullptr;uint32_t memstoreFlags=0;bool memstoreMapped=false;

@@ -126,6 +126,12 @@ public:
     static int gunyahDelay(void *,unsigned);
     static int gunyahNotification(void *,uint32_t,const void *,size_t);
     int gmuCommand(unsigned){return 1;} /* production adapter needs IOKit + SID5 */
+    /* Resident SMMU glue compiled in the worker/stop methods: this fixture has
+     * no device window, so configure refuses and stop is a no-op. */
+    bool smmuActive=false,smmuConfigured=false,gmuActive=false;
+    bool smmuConfigure(){return false;}
+    void smmuStop(){}
+    void smmuReport(){}
     /* HFI allocation glue compiled in the worker/stop methods: this fixture has
      * no pool or mappings, so the pump stays unavailable. */
     struct gga_pool hfiAllocPool{};

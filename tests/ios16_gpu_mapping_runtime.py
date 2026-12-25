@@ -85,6 +85,8 @@ public:
     struct ggb_config gmuConfig;
     struct gg_reservation gmuReservations[GG_FW_MAX_BLOCKS];
     ArmSmmu4KResult gmuSmmuBuild;
+    ArmSmmu4KConfig smmuGpuConfig={},smmuGmuConfig={};
+    ArmSmmu4KResult smmuGpuTables={},smmuGmuTables={};
     IOBufferMemoryDescriptor *memstoreMemory=nullptr;uint32_t memstoreFlags=0;bool memstoreMapped=false;
     bool ipcMapped=false,fenceMapped=false;uint32_t ipcFlags=0;
     int ipcAllocate(uint32_t,uint32_t,uint32_t,uint32_t);int auditIpcMappings();

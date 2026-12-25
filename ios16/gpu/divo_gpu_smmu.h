@@ -62,7 +62,20 @@ static inline int gg_smmu_access(struct gg_smmu_view *v,size_t at,uint64_t *valu
         if(!error) valid|=GGD_OBSERVED;
         for(i=0;i<v->count;++i) if(v->expected[i].at==at && v->expected[i].width==width) {
             expected=v->expected[i].value;valid|=GGD_EXPECTED;
-            if(!error && expected!=*value) error=ArmSmmu4KStateMismatch;
+            if(!error && expected!=*value) {
+                /* The pinned SMMU has two documented read-only departures the
+                 * vendor library itself tolerates: SCTLR.ASIDPNE (bit 12)
+                 * reads 0 although written 1, and TCR2.TBI0/TBI1 (bits 5/6)
+                 * may read 1 although written 0. Apply the same direction
+                 * here so the transparent journal does not fail a raw read
+                 * that ArmSmmu4KValidateContextReadback accepts. */
+                uint64_t ignore=0;
+                if(at>=0x2000 && (at&0xfff)==0 && (expected&0x1000) && !(*value&0x1000))
+                    ignore=0x1000;
+                if(at>=0x2000 && (at&0xfff)==0x10 && !(expected&0x60) && (*value&0x60))
+                    ignore=0x60;
+                if((expected^*value)&~ignore) error=ArmSmmu4KStateMismatch;
+            }
             break;
         }
         if(!error && at>=0x2000 && (at&0xfff)==0x58 && (*value&0xc00001feu)) {
@@ -120,10 +133,10 @@ uncertain:
     gg_record(&s->diag,o->trace,o->io.cookie,GGD_SMMU,s->phase,GGD_RELEASE,0,0,0,0,s->cleanup?s->cleanup:ArmSmmu4KBusy,1);
     return s->cleanup?s->cleanup:(s->cleanup=ArmSmmu4KBusy);
 }
-static inline ArmSmmu4KStatus gg_smmu_start(const struct gg_smmu_ops *o,
-    struct gg_smmu_state *s,const ArmSmmu4KContextConfig *c,unsigned bank,unsigned slot)
+static inline ArmSmmu4KStatus gg_smmu_start_sid(const struct gg_smmu_ops *o,
+    struct gg_smmu_state *s,const ArmSmmu4KContextConfig *c,unsigned bank,unsigned slot,unsigned sid)
 {
-    ArmSmmu4KStream stream={slot,5};
+    ArmSmmu4KStream stream={slot,(uint16_t)sid};
     ArmSmmu4KStatus e;
     struct gg_smmu_view view={o,s,0,0,0,{{0,0,0}}};
     ArmSmmu4KIo io=gg_smmu_io(&view);
@@ -152,5 +165,11 @@ static inline ArmSmmu4KStatus gg_smmu_start(const struct gg_smmu_ops *o,
     e=ArmSmmu4KAttachStreams(&io,&s->streams,&stream,1,bank,c,&s->route);
     if (e) { s->error=e; s->quarantined=1; return e; }
     s->active=1; s->phase=4; return ArmSmmu4KSuccess;
+}
+/* The captured GMU SID 5 is the only stream the original helper served. */
+static inline ArmSmmu4KStatus gg_smmu_start(const struct gg_smmu_ops *o,
+    struct gg_smmu_state *s,const ArmSmmu4KContextConfig *c,unsigned bank,unsigned slot)
+{
+    return gg_smmu_start_sid(o,s,c,bank,slot,5);
 }
 #endif

@@ -44,6 +44,7 @@ bool DivoGPU::prepareDevMemory(ArmSmmu4KRange *ranges,size_t *count)
     bzero(cpu,128*4096);
     ArmSmmu4KConfig config={32,36,gpuRoot,65536};ArmSmmu4KResult result;
     if(ArmSmmu4KBuild(&config,gpu,GGD_CHUNKS+1,(uint64_t *)cpu,128,&result)!=ArmSmmu4KSuccess)return false;
+    smmuGpuConfig=config;smmuGpuTables=result;
     return true; /* Both tables are invalidated before their first publication. */
 }
 uint8_t *DivoGPU::devPointer(uint32_t at)

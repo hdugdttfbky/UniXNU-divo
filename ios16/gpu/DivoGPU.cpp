@@ -233,6 +233,30 @@ class DivoGPU : public IOService {
     IOMemoryMap *gmuMap;
     bool gmuWindowMapped,gmuActive,gmuFaulted,smmuActive;
     unsigned gmuLoadCalls,gmuStartCalls,smmuAsid,smmuBank,smmuSlot;
+    /* Resident GPU SMMU (0x03da0000/0x40000) contexts owned by this service:
+     * GPU SID 0 -> bank 0/slot 1/ASID 0x752 and GMU SID 5 -> bank 2/slot 0/
+     * ASID 0x750. Both tables are the service-owned armSMMU pools built in
+     * prepareMemory(); the stores stay mapped/pinned until a confirmed stop. */
+    struct gg_smmu_state smmuGpuState,smmuGmuState;
+    ArmSmmu4KConfig smmuGpuConfig,smmuGmuConfig;
+    ArmSmmu4KResult smmuGpuTables,smmuGmuTables;
+    IOMemoryDescriptor *smmuMemory;
+    IOMemoryMap *smmuMap;
+    bool smmuWindowMapped,smmuConfigured;
+    bool smmuEnsureWindow();
+    struct gg_smmu_ops smmuOps();
+    bool smmuConfigure();
+    void smmuStop();
+    void smmuReport();
+    static int smmuRead32(void *,size_t,uint32_t *);
+    static int smmuRead64(void *,size_t,uint64_t *);
+    static int smmuWrite32(void *,size_t,uint32_t);
+    static int smmuWrite64(void *,size_t,uint64_t);
+    static int smmuBarrierFn(void *);
+    static int smmuLeaseFn(void *,unsigned,unsigned,unsigned);
+    static int smmuQuiescentFn(void *);
+    static int smmuPublishTablesFn(void *,const ArmSmmu4KConfig *,const ArmSmmu4KResult *);
+    static int smmuReleaseLeaseFn(void *);
     bool gmuEnsureWindow();
     struct ggb_config gmuConfigValues();
     struct gg_gmu_ops gmuOps();
@@ -306,6 +330,10 @@ bool DivoGPU::init(OSDictionary *dictionary)
     gmuMemory=NULL;gmuMap=NULL;
     gmuWindowMapped=gmuActive=gmuFaulted=smmuActive=false;
     gmuLoadCalls=gmuStartCalls=smmuAsid=smmuBank=smmuSlot=0;
+    smmuMemory=NULL;smmuMap=NULL;smmuWindowMapped=smmuConfigured=false;
+    bzero(&smmuGpuState,sizeof(smmuGpuState));bzero(&smmuGmuState,sizeof(smmuGmuState));
+    bzero(&smmuGpuConfig,sizeof(smmuGpuConfig));bzero(&smmuGmuConfig,sizeof(smmuGmuConfig));
+    bzero(&smmuGpuTables,sizeof(smmuGpuTables));bzero(&smmuGmuTables,sizeof(smmuGmuTables));
     firmwarePowerState=GGPH_INVALID;bzero(&firmwarePower,sizeof(firmwarePower));
     bzero(allocations,sizeof(allocations));
     bzero(registerMemory,sizeof(registerMemory)); bzero(registerMaps,sizeof(registerMaps));
@@ -494,6 +522,9 @@ bool DivoGPU::prepareMemory(const struct gg_pack *pack)
                 ArmSmmu4KConfig config={32,36,pa,65536}; ArmSmmu4KResult result;
                 ArmSmmu4KStatus status=ArmSmmu4KBuild(&config,ranges,mapCount,
                     (uint64_t *)tableMemory->getBytesNoCopy(),capacity,&result);
+                if(status==ArmSmmu4KSuccess) {
+                    smmuGmuConfig=config;smmuGmuTables=result;
+                }
                 IOLog("DIVO GPU: subsystem=smmu phase=build-inactive-tables result=%s code=%u root_pa=%#llx capacity_pages=%lu table_pages=%lu leaf_pages=%lu input_bits=32 output_bits=36 active=0\n",
                     status==ArmSmmu4KSuccess?"ok":"fail",(unsigned)status,(unsigned long long)pa,
                     (unsigned long)capacity,(unsigned long)result.table_pages,(unsigned long)result.leaf_pages);
@@ -706,13 +737,15 @@ void DivoGPU::reportStatus()
     IOLog("DIVO GPU: command=gpu.status stage=%s mode=%u firmware_verified=%u host_prepared=%u reservations=%u table_pages=%u leaf_pages=%u\n",
         gg_terminal_stage_name(__atomic_load_n(&gpuTerminal.stage,__ATOMIC_ACQUIRE)),mode,
         firmwareVerified,hostPrepared,reservationCount,tablePages,leafPages);
-    IOLog("DIVO GPU: power_acquired=0 smmu_active=0 gmu_started=0 hardware_ready=0 acceleration=0 device_writes=0\n");
+    IOLog("DIVO GPU: power_acquired=0 smmu_active=%u gmu_started=%u hardware_ready=0 acceleration=0 device_writes=0\n",
+        smmuActive,gmuActive);
     IOLog("DIVO GPU: observations=%u observation_stage=%u valid_fields=%#x\n",
         observations,powerObservation.stage,powerObservation.valid_fields);
     IOLog("DIVO GPU: host_cache_published=%u cpu_cache=normal-copyback gpu_memory_attribute=normal-nc runtime_cache_ownership=unassigned\n",hostPrepared);
     hfiAllocReport();
     stackReport();
     shareReport();
+    smmuReport();
     IOLog("DIVO GPU: firmware_power_valid=%u firmware_power_prepared=%u phase=%u code=%u attempted=%#x confirmed=%#x retained=%u flags=%#x qmp_available=%d\n",
         firmwarePowerState!=GGPH_INVALID,firmwarePowerState==GGPH_PREPARED,
         firmwarePower.phase,firmwarePower.code,firmwarePower.attempted,
@@ -797,6 +830,7 @@ void DivoGPU::hfiCommand(unsigned requests)
 #include "divo_gpu_fence_impl.h"
 #include "divo_gpu_gunyah_impl.h"
 #include "divo_gpu_gmu_impl.h"
+#include "divo_gpu_smmu_impl.h"
 #include "divo_gpu_hfi_alloc_impl.h"
 #include "divo_gpu_stack_impl.h"
 #include "divo_gpu_share_impl.h"
@@ -807,6 +841,7 @@ void DivoGPU::worker(void *cookie,wait_result_t)
     self->gunyahWorker=current_thread();
     if(!self->stopping) {
         __atomic_store_n(&gpuTerminal.stage,(unsigned)GGT_READY,__ATOMIC_RELEASE);
+        if(self->mode==3 && self->firmwarePowerState==GGPH_PREPARED)self->smmuConfigure();
         if(self->mode==2 || (self->mode==3 && self->firmwarePowerState==GGPH_PREPARED))self->observePower();
     }
     while(!self->stopping) {
@@ -855,9 +890,14 @@ void DivoGPU::releaseResources()
     if(manualMemoryPinned) {
         IOLog("DIVO GPU: manual hardware memory retained until reset; teardown not assumed\n");return;
     }
+    if(smmuGpuState.retain_resources || smmuGmuState.retain_resources) {
+        IOLog("DIVO GPU SMMU: teardown unconfirmed; resources retained until reset active=%u\n",smmuActive);
+        return;
+    }
     for (unsigned i=0;i<GGP_WINDOWS;++i) {
         OSSafeReleaseNULL(registerMaps[i]); OSSafeReleaseNULL(registerMemory[i]);
     }
+    OSSafeReleaseNULL(smmuMap); OSSafeReleaseNULL(smmuMemory);
     OSSafeReleaseNULL(gmuMap); OSSafeReleaseNULL(gmuMemory);
     for (unsigned i=0;i<GG_FW_MAX_BLOCKS;++i) OSSafeReleaseNULL(allocations[i]);
     for(unsigned i=0;i<GGD_CHUNKS;i++)OSSafeReleaseNULL(devMemory[i]);
@@ -887,6 +927,7 @@ void DivoGPU::stop(IOService *provider)
             hfiPump.quarantined,hfiAllocPool.pool?hfiAllocPool.pool->count:0,hfiAllocPool.published);
     /* Read-only stages only: unwinding them confirms nothing about hardware. */
     if(stackReady)(void)ggsk_retreat(&stackState);
+    smmuStop();
     releaseResources();
     if(terminalOwner) {
         __atomic_store_n(&gpuTerminal.stage,(unsigned)GGT_STOPPED,__ATOMIC_RELEASE);
