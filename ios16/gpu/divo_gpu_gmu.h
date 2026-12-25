@@ -156,12 +156,8 @@ static inline int gg_gmu_start(const struct gg_gmu_ops *o,struct gg_gmu_state *s
     e=o->configure_boot(o->cookie);
     gg_record_full(&s->diag,o->trace,o->cookie,GGD_GMU,s->phase,GGD_CONFIGURE,0,0,0,GGD_NATIVE,0,e?GGM_PREREQUISITE:0,e,0);
     if(e) return gg_gmu_abort(o,s,GGM_PREREQUISITE);
-    if (!gg_gmu_reset_held(o,s,0) || gg_gmu_read(o,s,GGM_HFI_STATUS,&value,0))
+    if (!gg_gmu_reset_held(o,s,0))
         return gg_gmu_abort(o,s,GGM_PREREQUISITE);
-    if(value&1) {
-        gg_record_masked(&s->diag,o->trace,o->cookie,GGD_GMU,s->phase,GGD_VALIDATE,0x03d00000ull+GGM_HFI_STATUS*4,0,value,7,1,GGM_READBACK,0);
-        return gg_gmu_abort(o,s,GGM_READBACK);
-    }
     s->phase=3;
     if (gg_gmu_write(o,s,GGM_FW_READY,0,0) || gg_gmu_barrier(o,s,0) ||
         gg_gmu_read(o,s,GGM_FW_READY,&value,0)) return gg_gmu_abort(o,s,GGM_IO);

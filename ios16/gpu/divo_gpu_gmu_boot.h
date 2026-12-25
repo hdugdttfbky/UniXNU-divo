@@ -75,9 +75,10 @@ static inline int ggb_configure(const struct gg_gmu_ops *o,
     }
     return GGM_OK;
 }
-/* The HFI table must be exactly the owned queue table and the firmware must not
- * have started HFI yet. The state machine performs the HFI_INIT write and the
- * bounded CTRL_STATUS poll. */
+/* The HFI table must be exactly the owned queue table. The state machine
+ * performs the HFI_INIT write and the bounded CTRL_STATUS poll; on real
+ * hardware the firmware may already set CTRL_STATUS bit0 by the time it
+ * reports FW_READY, so a pre-set bit0 is accepted and left to the poll. */
 static inline int ggb_prepare_hfi(const struct gg_gmu_ops *o,
     struct gg_gmu_state *s, const struct ggb_config *c)
 {
@@ -89,13 +90,6 @@ static inline int ggb_prepare_hfi(const struct gg_gmu_ops *o,
         return GGM_READBACK;
     if (gg_gmu_read(o, s, GGB_QTBL_INFO, &value, 0) || (value & 0xffu) != 1u)
         return GGM_READBACK;
-    if (gg_gmu_read(o, s, GGB_HFI_STATUS, &value, 0)) return GGM_IO;
-    if (value & 1u) {
-        gg_record_masked(&s->diag, o->trace, o->cookie, GGD_GMU, s->phase,
-            GGD_VALIDATE, 0x03d00000ull + 4ull * GGB_HFI_STATUS, 0, value, 7, 1u,
-            GGM_READBACK, 0);
-        return GGM_READBACK;
-    }
     return GGM_OK;
 }
 #endif

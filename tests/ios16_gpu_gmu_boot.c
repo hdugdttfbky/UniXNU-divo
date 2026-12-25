@@ -161,8 +161,10 @@ static void hfi_handoff(void)
     f.regs[GGB_QTBL_INFO] = 2;
     assert(ggb_prepare_hfi(&o, &f.s, &f.c) == GGM_READBACK);
     f.regs[GGB_QTBL_INFO] = 1;
+    /* The firmware can report HFI ready before HFI_INIT; that is not an error
+     * and must not be mistaken for a mismatched table. */
     f.regs[GGB_HFI_STATUS] = 1;
-    assert(ggb_prepare_hfi(&o, &f.s, &f.c) == GGM_READBACK);
+    assert(ggb_prepare_hfi(&o, &f.s, &f.c) == GGM_OK);
     f.regs[GGB_HFI_STATUS] = 0;
     f.s.fw_ready = 0;
     assert(ggb_prepare_hfi(&o, &f.s, &f.c) == GGM_BUSY);
