@@ -187,8 +187,9 @@ int DivoGPU::gmuCommand(unsigned action)
             IOLog("DIVO GPU GMU: command=load rejected reason=scratch-allocation\n");
             return 1;
         }
-        result=divo_gpu_gmu_load(&ops,&gmuState,pack.asset[0].data,
-            (size_t)pack.asset[0].size,scratch,64);
+        result=divo_gpu_gmu_load(&ops,&gmuState,
+            (const void *)firmwareMap->getVirtualAddress(),GG_FIRMWARE_PACK_BYTES,
+            scratch,64);
         IOFree(scratch,sizeof(*scratch)*64);
         if(result)gmuFaulted=true;
         gmuLoadCalls++;
