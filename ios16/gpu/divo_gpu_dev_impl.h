@@ -128,6 +128,9 @@ void DivoGPU::devCommand(const uint32_t *v)
         if(code)break;
         struct ggh_io io={(volatile uint32_t *)allocations[hfiIndex]->getBytesNoCopy(),GGH_BYTES,GGH_IOVA,NULL,gpuHfiBarrier};
         code=ggh_send(&io,devPacket,a);
+        /* Ring HOST2GMU the way gen7_hfi_send does, or the GMU never
+         * consumes the published packet. */
+        if(!code)platformWrite(0x3d7e650,1);
         if(!code)bzero(devWritten,sizeof(devWritten));
         break;
     }
