@@ -10,9 +10,9 @@ sys.path.insert(0,str(ROOT/'scripts'))
 from ios16_terminal import gpu_terminal_source
 from debug_terminal import Commands, Capture, wire_command
 
-for command in ('gpu.status','gpu.observe'):
+for command in ('gpu.status','gpu.observe','gpu.smmu'):
     assert wire_command(command)==(command+'\n').encode()
-for command in ('gpu.start','gpu.observe now','gpu.status\nping','gpu.observe;ping'):
+for command in ('gpu.start','gpu.observe now','gpu.status\nping','gpu.observe;ping','gpu.smmu now','gpu.smmu;ping'):
     try:wire_command(command)
     except ValueError:pass
     else:raise AssertionError(command)
@@ -48,6 +48,9 @@ with tempfile.TemporaryDirectory() as folder:
         try:commands.accept('watch gpu.observe 1')
         except ValueError:pass
         else:raise AssertionError('Observation must remain an explicit request')
+        try:commands.accept('watch gpu.smmu 1')
+        except ValueError:pass
+        else:raise AssertionError('SMMU context programming must remain an explicit request')
         commands.accept('all')
         assert 'gpu.status' in commands.queue and 'gpu.observe' not in commands.queue
     finally:capture.close()

@@ -18,7 +18,7 @@ from ios16_screen import ScreenWire, ScreenStore, ScreenViewer, ScreenControl
 DEVICE_COMMANDS = ('help', 'ping', 'status', 'replay', 'sample', 'features',
                    'info', 'uptime', 'memory', 'ps', 'bootargs', 'display', 'usb', 'ufs', 'shell',
                    'wifi.start','wifi.status','reboot.fastboot','reboot.status',
-                   'gpu.status','gpu.observe',
+                   'gpu.status','gpu.observe','gpu.smmu',
                    'keys.status',
                    'slider.status','slider.stop',
                    'audio.status','audio.map','audio.preflight','audio.start','audio.stop','audio.test',
@@ -46,6 +46,7 @@ HELP = '''Device commands (new kernel needed except help/ping/status/replay/samp
   wifi.status / wifi.start   inspect/release an opted-in pre-DMA wait
   gpu.status              retained GPU preparation/last-observation state
   gpu.observe             queue gated read-only power/SMMU observation
+  gpu.smmu                configure the resident GPU/GMU SMMU contexts once (mode 3)
   gpu.hfi.pin             retain diagnostic DMA buffers until reboot (mode 3)
   gpu.hfi.status          inspect the 17 HWSCHED queue headers
   gpu.hfi.query           enqueue warmboot query; manual doorbell still required
@@ -352,7 +353,7 @@ class Commands:
             return 'Polling stopped.'
         if cmd == 'watch' and len(words) == 3:
             wire_command(words[1])
-            if words[1] in ('replay', 'sample', 'shell','wifi.start','gpu.observe','reboot.fastboot','screen.start','screen.stop','audio.start','audio.stop','audio.test','slider.stop','modem.start','modem.stop','modem.suspend','modem.resume') or words[1].startswith('reg.'):
+            if words[1] in ('replay', 'sample', 'shell','wifi.start','gpu.observe','gpu.smmu','reboot.fastboot','screen.start','screen.stop','audio.start','audio.stop','audio.test','slider.stop','modem.start','modem.stop','modem.suspend','modem.resume') or words[1].startswith('reg.'):
                 raise ValueError('Use replay/sample/shell/MMIO explicitly, not periodic polling.')
             seconds = float(words[2])
             if not 1 <= seconds <= 86400:

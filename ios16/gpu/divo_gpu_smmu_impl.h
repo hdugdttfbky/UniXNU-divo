@@ -70,14 +70,11 @@ int DivoGPU::smmuLeaseFn(void *cookie,unsigned bank,unsigned asid,unsigned slot)
 {
     DivoGPU *self=(DivoGPU *)cookie;
     if(!self || self->platformPoisoned || !self->platformPower())return 1;
-    if(bank==GGS_GPU_BANK && slot==GGS_GPU_SLOT && asid==GGS_GPU_ASID) {
-        if(self->smmuGpuState.attempted || self->smmuGpuState.quarantined)return 1;
-        return 0;
-    }
-    if(bank==GGS_GMU_BANK && slot==GGS_GMU_SLOT && asid==GGS_GMU_ASID) {
-        if(self->smmuGmuState.attempted || self->smmuGmuState.quarantined)return 1;
-        return 0;
-    }
+    /* gg_smmu_start_sid sets s->attempted before calling lease, so the state
+     * itself already excludes replay/quarantine; this only grants the two
+     * tuples this service owns and refuses every other bank/ASID/slot. */
+    if(bank==GGS_GPU_BANK && slot==GGS_GPU_SLOT && asid==GGS_GPU_ASID)return 0;
+    if(bank==GGS_GMU_BANK && slot==GGS_GMU_SLOT && asid==GGS_GMU_ASID)return 0;
     return 1;
 }
 /* Quiescent means: the GPU power report is live and matches the captured
@@ -93,8 +90,8 @@ int DivoGPU::smmuQuiescentFn(void *cookie)
     if(!self || self->platformPoisoned || !self->platformPower())return 0;
     if(self->gmuActive || self->gmuFaulted)return 0;
     if(self->smmuRead32(self,GGS_BYTES-0x40000+0x48,&global) || global!=0)return 0;
-    if(!self->smmuRead32(self,0x20000+0x58,&fault) && (fault&0xc00001feu))return 0;
-    if(!self->smmuRead32(self,0x22000+0x58,&fault) && (fault&0xc00001feu))return 0;
+    if(self->smmuRead32(self,0x20000+0x58,&fault) || (fault&0xc00001feu))return 0;
+    if(self->smmuRead32(self,0x22000+0x58,&fault) || (fault&0xc00001feu))return 0;
     return 1;
 }
 int DivoGPU::smmuPublishTablesFn(void *cookie,const ArmSmmu4KConfig *c,const ArmSmmu4KResult *r)

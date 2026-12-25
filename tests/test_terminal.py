@@ -34,6 +34,20 @@ class Terminal(unittest.TestCase):
             with self.assertRaises(ValueError):
                 terminal.wire_command(command)
 
+    def test_gpu_smmu_is_explicit_not_watchable(self):
+        self.assertEqual(terminal.wire_command('gpu.smmu'), b'gpu.smmu\n')
+        for command in ('gpu.smmu now', 'gpu.smmu;ping', 'gpu.smmu\nping', 'gpu.smmu.start'):
+            with self.assertRaises(ValueError):
+                terminal.wire_command(command)
+        with tempfile.TemporaryDirectory() as directory:
+            capture = terminal.Capture(Path(directory))
+            try:
+                commands = terminal.Commands(capture, 'fake')
+                with self.assertRaises(ValueError):
+                    commands.accept('watch gpu.smmu 2')
+            finally:
+                capture.close()
+
     def test_keys_status_is_exact_read_only_query_and_can_be_watched(self):
         self.assertEqual(terminal.wire_command('keys.status'), b'keys.status\n')
         for command in ('keys.status now', 'keys.status;ping', 'keys.status\nping', 'keys.start'):
