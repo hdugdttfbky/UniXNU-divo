@@ -91,8 +91,7 @@ void DivoGPU::smmuBankFaultProbe()
     int r0=smmuRead32(this,0x20058,&f0), r1=smmuRead32(this,0x21058,&f1);
     int r2=smmuRead32(this,0x22058,&f2), r3=smmuRead32(this,0x23058,&f3);
     int rg=smmuRead32(this,(size_t)(GGS_BYTES-0x40000+0x48),&g);
-    IOLog("DIVO GPU SMMU: bank_fault probe g=%#x(%d) b0=%#x(%d) b1=%#x(%d) b2=%#x(%d) b3=%#x(%d)
-",
+    IOLog("DIVO GPU SMMU: bank_fault probe g=%#x(%d) b0=%#x(%d) b1=%#x(%d) b2=%#x(%d) b3=%#x(%d)\n",
         g,rg,f0,r0,f1,r1,f2,r2,f3,r3);
 }
 int DivoGPU::smmuQuiescentFn(void *cookie)
