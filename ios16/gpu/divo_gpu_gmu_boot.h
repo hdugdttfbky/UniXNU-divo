@@ -17,6 +17,15 @@ enum {
     GGB_GENERAL_8 = 0x1f9cd, GGB_GENERAL_9 = 0x1f9ce,
     GGB_GENERAL_10 = 0x1f9cf, GGB_GENERAL_11 = 0x1f9d0,
     GGB_AHB_FENCE_RANGE = 0x23b11,
+    GGB_POWER_CFG_SYS_BUS = 0x1f40f,    /* vendor GEN7_GMU_SYS_BUS_CONFIG */
+    GGB_POWER_CFG_ICACHE = 0x1f400,    /* vendor GEN7_GMU_ICACHE_CONFIG */
+    GGB_POWER_CFG_DCACHE = 0x1f401,    /* vendor GEN7_GMU_DCACHE_CONFIG */
+    GGB_GMU2HOST_INTR_CLR = 0x1f991,   /* vendor GMU2HOST_INTR_CLR */
+    GGB_GMU2HOST_INTR_MASK = 0x1f993,  /* vendor GMU2HOST_INTR_MASK (active-low: 0 = unmasked) */
+    GGB_AO_HOST_INTR_CLR = 0x23b04,    /* vendor GMU_AO_HOST_INTERRUPT_CLR */
+    GGB_AO_HOST_INTR_MASK = 0x23b06,   /* vendor GMU_AO_HOST_INTERRUPT_MASK */
+    GGB_HFI_IRQ_MASK = ~(0x1u | 0x2u | 0x4u | 0x8000u),  /* vendor HFI_IRQ_MASK: BIT1|BIT2|BIT15 */
+    GGB_AO_IRQ_MASK = ~(0x1u | 0x8u | 0x20u),           /* vendor GMU_AO_INT_MASK: BIT0|BIT3|BIT5 */
     GGB_CM3_CFG_RESET = 0x4052,        /* vendor reset value without NMI */
     GGB_BOOT_CONFIG_VALUE = 0x2,
     GGB_AHB_FENCE_VALUE = 0x8008a32  /* BIT(31) | 0x32 << 18 | 0x8a0 */
@@ -50,7 +59,10 @@ static inline int ggb_config_valid(const struct ggb_config *c)
 }
 /* gen7_gmu_register_config(): FAL veto, boot config, HFI queue table, AHB fence
  * range, CM3 reset value and the general-purpose registers the firmware reads
- * before it sets FW_INIT_RESULT. */
+ * before it sets FW_INIT_RESULT. gen7_gmu_irq_enable() is folded in: clear
+ * pending GMU2HOST/AO host interrupts and unmask the HFI set (SIDEMSGQ BIT1,
+ * DBGQ BIT2, CM3 fault BIT15) plus the GMU AO set (watchdog BIT0, fence BIT3,
+ * AHB bus error BIT5) before the CM3 is taken out of reset. */
 static inline int ggb_configure(const struct gg_gmu_ops *o,
     struct gg_gmu_state *s, const struct ggb_config *c)
 {
@@ -70,8 +82,20 @@ static inline int ggb_configure(const struct gg_gmu_ops *o,
         !ggb_verify_write(o, s, GGB_GENERAL_11, c->vrb_iova, ~0u) ||
         !ggb_verify_write(o, s, GGB_GENERAL_10, c->chip_rev, ~0u) ||
         !ggb_verify_write(o, s, GGB_GENERAL_8, log_reg, ~0u) ||
-        !ggb_verify_write(o, s, GGB_GENERAL_9, 0, ~0u)) {
+        !ggb_verify_write(o, s, GGB_GENERAL_9, 0, ~0u) ||
+        /* gen7_gmu_power_config(): disable GMU WB/RB buffer and caches. */
+        !ggb_verify_write(o, s, GGB_POWER_CFG_SYS_BUS, 1, ~0u) ||
+        !ggb_verify_write(o, s, GGB_POWER_CFG_ICACHE, 1, ~0u) ||
+        !ggb_verify_write(o, s, GGB_POWER_CFG_DCACHE, 1, ~0u)) {
         return GGM_READBACK;
+    }
+    /* IRQ pre-arm (not read back: write-only clear/set-pair like the vendor). */
+    if (gg_gmu_write(o, s, GGB_GMU2HOST_INTR_CLR, ~0u, 0) ||
+        gg_gmu_write(o, s, GGB_GMU2HOST_INTR_MASK, GGB_HFI_IRQ_MASK, 0) ||
+        gg_gmu_write(o, s, GGB_AO_HOST_INTR_CLR, ~0u, 0) ||
+        gg_gmu_write(o, s, GGB_AO_HOST_INTR_MASK, GGB_AO_IRQ_MASK, 0) ||
+        gg_gmu_barrier(o, s, 0)) {
+        return GGM_IO;
     }
     return GGM_OK;
 }

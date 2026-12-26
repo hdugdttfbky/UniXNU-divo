@@ -231,6 +231,9 @@ class DivoGPU : public IOService {
     struct gg_gmu_state gmuState;
     IOMemoryDescriptor *gmuMemory;
     IOMemoryMap *gmuMap;
+    IOMemoryDescriptor *rsccMemory,*pdcMemory;
+    IOMemoryMap *rsccMap,*pdcMap;
+    bool gmuAuxMapped;
     bool gmuWindowMapped,gmuActive,gmuFaulted,smmuActive;
     unsigned gmuLoadCalls,gmuStartCalls,smmuAsid,smmuBank,smmuSlot;
     /* Resident GPU SMMU (0x03da0000/0x40000) contexts owned by this service:
@@ -258,6 +261,9 @@ class DivoGPU : public IOService {
     static int smmuPublishTablesFn(void *,const ArmSmmu4KConfig *,const ArmSmmu4KResult *);
     static int smmuReleaseLeaseFn(void *);
     bool gmuEnsureWindow();
+    bool gmuEnsureAuxWindows();
+    bool gmuAuxWrite(unsigned,uint32_t,uint32_t);
+    int gmuLoadPdcRsc();
     struct ggb_config gmuConfigValues();
     struct gg_gmu_ops gmuOps();
     int gmuCommand(unsigned);
@@ -328,6 +334,7 @@ bool DivoGPU::init(OSDictionary *dictionary)
     shareControl=NULL;shareControlCPU=NULL;shareControlPA=0;shareControlReady=false;
     bzero(&gmuState,sizeof(gmuState));
     gmuMemory=NULL;gmuMap=NULL;
+    rsccMemory=pdcMemory=NULL;rsccMap=pdcMap=NULL;gmuAuxMapped=false;
     gmuWindowMapped=gmuActive=gmuFaulted=smmuActive=false;
     gmuLoadCalls=gmuStartCalls=smmuAsid=smmuBank=smmuSlot=0;
     smmuMemory=NULL;smmuMap=NULL;smmuWindowMapped=smmuConfigured=false;
@@ -807,6 +814,7 @@ void DivoGPU::hfiCommand(unsigned requests)
         }
         IOLog("DIVO GPU HFI: query code=%d header=%#x property=125 doorbell_pending=%u\n",e,msg[0],!e);
         if(!e) IOLog("DIVO GPU HFI: dbg set=%#x clr=%#x info=%#x mask=%#x set2=%#x clr2=%#x info2=%#x mask2=%#x\n",d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7]);
+        if(!e) IOLog("DIVO GPU HFI: dbg_all set=%#x clr=%#x info=%#x mask=%#x set2=%#x clr2=%#x info2=%#x mask2=%#x\n",d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7]);
         /* 0x1f996: GMU-side interrupt info. Non-zero means the GMU raised an
          * interrupt (bit0 = reply queue non-empty); if it stays 0 the GMU
          * never sampled the CMDQ write index after our doorbell. */
@@ -923,6 +931,8 @@ void DivoGPU::releaseResources()
     }
     OSSafeReleaseNULL(smmuMap); OSSafeReleaseNULL(smmuMemory);
     OSSafeReleaseNULL(gmuMap); OSSafeReleaseNULL(gmuMemory);
+    OSSafeReleaseNULL(rsccMap); OSSafeReleaseNULL(rsccMemory);
+    OSSafeReleaseNULL(pdcMap); OSSafeReleaseNULL(pdcMemory);
     for (unsigned i=0;i<GG_FW_MAX_BLOCKS;++i) OSSafeReleaseNULL(allocations[i]);
     for(unsigned i=0;i<GGD_CHUNKS;i++)OSSafeReleaseNULL(devMemory[i]);
     /* manualMemoryPinned retains every resource before an ownership/PAS call.

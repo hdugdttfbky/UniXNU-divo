@@ -15,6 +15,67 @@
  * are relative to 0x03d00000, so the window covers 0x68000..0x9f000. */
 enum { GGU_GMU_BASE=0x03d68000, GGU_GMU_BYTES=0x37000,
        GGU_GMU_FIRST=0x68000, GGU_GMU_LAST=0x9f000 };
+/* RSCC (rscc window) and GPU PDC (gmu_pdc) are outside the GMU window and are
+ * mapped separately for the vendor gen7_load_rsc_ucode/gen7_load_pdc_ucode
+ * register sequence. */
+enum { GGU_RSCC_BASE=0x03d40000, GGU_RSCC_BYTES=0x10000,
+       GGU_PDC_BASE=0x0b280000, GGU_PDC_BYTES=0x10000 };
+bool DivoGPU::gmuEnsureAuxWindows()
+{
+    if(gmuAuxMapped)return true;
+    if(!rsccMemory)
+        rsccMemory=IOMemoryDescriptor::withPhysicalAddress(GGU_RSCC_BASE,GGU_RSCC_BYTES,
+            kIODirectionInOut);
+    if(!rsccMemory)return false;
+    if(!rsccMap)rsccMap=rsccMemory->map(kIOMapInhibitCache);
+    if(!rsccMap)return false;
+    if(!pdcMemory)
+        pdcMemory=IOMemoryDescriptor::withPhysicalAddress(GGU_PDC_BASE,GGU_PDC_BYTES,
+            kIODirectionInOut);
+    if(!pdcMemory)return false;
+    if(!pdcMap)pdcMap=pdcMemory->map(kIOMapInhibitCache);
+    if(!pdcMap)return false;
+    gmuAuxMapped=true;
+    return true;
+}
+bool DivoGPU::gmuAuxWrite(unsigned which,uint32_t word,uint32_t value)
+{
+    if(!gmuEnsureAuxWindows() || gmuFaulted)return false;
+    volatile uint32_t *base=which==0?(volatile uint32_t *)rsccMap->getVirtualAddress():
+        which==1?(volatile uint32_t *)pdcMap->getVirtualAddress():NULL;
+    if(!base || word>0x3fff)return false;
+    base[word]=value;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
+/* Vendor gen7_load_pdc_ucode() and gen7_load_rsc_ucode() (non-gen7.2 branch,
+ * SM8650 is gen7-9): handshake the RSC sequencer with the CM3 sleep/wakeup
+ * microcode and put the GPU PDC into auto-enable before HFI is brought up. */
+int DivoGPU::gmuLoadPdcRsc()
+{
+    if(!gmuActive || gmuFaulted || !gmuEnsureAuxWindows())return 1;
+    /* gen7_load_pdc_ucode: GEN7_PDC_GPU_SEQ_START_ADDR=0x1148, ENABLE_PDC=0x1140 */
+    if(!gmuAuxWrite(1,0x1148,0) || !gmuAuxWrite(1,0x1140,0x80000001u))return 2;
+    /* gen7_load_rsc_ucode: RSCC registers in vendor word offsets */
+    if(!gmuAuxWrite(0,0x00004,1u<<24) ||              /* GPU_RSCC_RSC_STATUS0_DRV0: disable SDE clock gating */
+       !gmuAuxWrite(0,0x0000b,1) ||                   /* RSCC_PDC_SLAVE_ID_DRV0 */
+       !gmuAuxWrite(0,0x0000e,0) || !gmuAuxWrite(0,0x0000d,0) || /* HIDDEN_TCS_CMD0 data/addr */
+       !gmuAuxWrite(0,0x00010,0) || !gmuAuxWrite(0,0x0000f,0) ||
+       !gmuAuxWrite(0,0x00012,0x80000000u) || !gmuAuxWrite(0,0x00011,0) ||
+       !gmuAuxWrite(0,0x00100,0) ||                   /* RSCC_OVERRIDE_START_ADDR */
+       !gmuAuxWrite(0,0x00008,0x4520) ||              /* PDC_SEQ_START_ADDR */
+       !gmuAuxWrite(0,0x00009,0x4510) ||              /* PDC_MATCH_VALUE_LO */
+       !gmuAuxWrite(0,0x0000a,0x4514)) return 3;      /* PDC_MATCH_VALUE_HI */
+    /* RSCC_SEQ_MEM_0_DRV0 = 0x180: RSC sleep/wakeup sequencer uCode */
+    static const uint32_t seq[5]={0xeaaae5a0u,0xe1a1ebabu,0xa2e0a581u,0xecac82e2u,0x0020edadu};
+    for(unsigned i=0;i<5;++i)
+        if(!gmuAuxWrite(0,0x00180+i,seq[i]))return 4;
+    IOLog("DIVO GPU GMU: pdc_rsc_loaded=1 rscc_word4=%#x pdc_1140=%#x pdc_1148=%#x\n",
+        *(volatile uint32_t *)((uintptr_t)rsccMap->getVirtualAddress()+0x10),
+        *(volatile uint32_t *)((uintptr_t)pdcMap->getVirtualAddress()+0x1140*4),
+        *(volatile uint32_t *)((uintptr_t)pdcMap->getVirtualAddress()+0x1148*4));
+    return 0;
+}
 
 bool DivoGPU::gmuEnsureWindow()
 {
@@ -211,6 +272,10 @@ int DivoGPU::gmuCommand(unsigned action)
         gmuReport();
         IOLog("DIVO GPU GMU: command=start result=%d gmu_started=%u acceleration=0\n",
             result,gmuActive);
+        if(!result) {
+            int rsc=gmuLoadPdcRsc();
+            IOLog("DIVO GPU GMU: pdc_rsc result=%d\n",rsc);
+        }
         return result?1:0;
     }
     return 1;
