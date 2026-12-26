@@ -53,10 +53,16 @@ struct DivoGPU {
 
     IOMemoryDescriptor *gmuMemory;
     IOMemoryMap *gmuMap;
+    IOMemoryDescriptor *rsccMemory, *pdcMemory;
+    IOMemoryMap *rsccMap, *pdcMap;
+    bool gmuAuxMapped;
     IOMemoryMap *firmwareMap;
     IOBufferMemoryDescriptor *allocations[GG_FW_MAX_BLOCKS];
     unsigned gmuLoadCalls, gmuStartCalls, smmuAsid, smmuBank, smmuSlot;
     bool gmuEnsureWindow();
+    bool gmuEnsureAuxWindows();
+    bool gmuAuxWrite(unsigned, uint32_t, uint32_t);
+    int gmuLoadPdcRsc();
     struct ggb_config gmuConfigValues();
     struct gg_gmu_ops gmuOps();
     int gmuCommand(unsigned);
