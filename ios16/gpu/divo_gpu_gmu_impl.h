@@ -449,6 +449,14 @@ bool DivoGPU::gpuClkPllOn()
     for(unsigned i=0;i<13;i++)clkPllSaved[i]=pll[i];
     clkVoteSaved=vote;clkGmuCfgSaved=gmu_cfg;clkHubCfgSaved=hub_cfg;
     clkPllOwned=true;
+    /* Ace 5 stage 4: enable the GPUCC CBCR roots (AHB/CXO/GMU/HUB) before
+     * programming PLL1. Without them the PLL1 lock bit never asserts. */
+    static const uint32_t cbcr[8][2]={{0x9318,2},{0x93ec,2},{0x93e8,1},{0x911c,1},
+        {0x9148,1},{0x913c,1},{0x9144,1},{0x7000,1}};
+    for(unsigned i=0;i<8;i++) {
+        clkCbcrSaved[i]=gpuccRead(cbcr[i][0]);
+        gpuccWrite(cbcr[i][0],clkCbcrSaved[i]|cbcr[i][1]);
+    }
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],config[i-2]);
     gpuccWrite(0x1000,(gpuccRead(0x1000)&~0x10u)|0x10u);   /* bit4 = 4 */
     gpuccWrite(0x1004,1);
@@ -479,6 +487,9 @@ bool DivoGPU::gpuClkPllOff()
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],clkPllSaved[i]);
     gpuccWrite(0x1004,clkPllSaved[1]);gpuccWrite(0x1000,clkPllSaved[0]);
     gccWrite(0x52000,(gccRead(0x52000)&~(1u<<15))|(clkVoteSaved&(1u<<15)));
+    { static const uint32_t cbcr[8][2]={{0x9318,2},{0x93ec,2},{0x93e8,1},{0x911c,1},
+        {0x9148,1},{0x913c,1},{0x9144,1},{0x7000,1}};
+      for(unsigned i=0;i<8;i++)gpuccWrite(cbcr[i][0],clkCbcrSaved[i]); }
     clkPllOwned=false;
     return true;
 }

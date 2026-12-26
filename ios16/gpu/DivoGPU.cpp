@@ -239,6 +239,7 @@ class DivoGPU : public IOService {
     IOMemoryMap *gccMap;
     bool gpuccMapped,gccMapped,clkPllOwned;
     uint32_t clkPllSaved[13],clkVoteSaved,clkGmuCfgSaved,clkHubCfgSaved;
+    uint32_t clkCbcrSaved[8];
     bool gmuAuxMapped;
     bool gpuccWrite(uint32_t,uint32_t);
     uint32_t gpuccRead(uint32_t);
