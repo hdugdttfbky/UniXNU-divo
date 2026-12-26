@@ -276,6 +276,7 @@ class DivoGPU : public IOService {
     static int gmuRamMatches(void *,uint32_t,const uint8_t *,size_t);
     static int gmuConfigureFn(void *);
     static int gmuHfiFn(void *);
+    static int gmuPdcRscFn(void *);
     static int gmuHealthyFn(void *);
     struct ggp_report powerObservation;
     struct gpp_report firmwarePower;
