@@ -478,6 +478,14 @@ bool DivoGPU::gpuClkPllOn()
     }
     IOLog("DIVO GPU CLK: cbcr ahb=%#x gmu_clk=%#x smmu_clk=%#x hub_cxo=%#x\n",
         gpuccRead(0x911c),gpuccRead(0x913c),gpuccRead(0x7000),gpuccRead(0x9144));
+    /* Configure HUB/GMU RCG roots BEFORE PLL1: gpu_cc_ahb_clk hangs off
+     * gpu_cc_hub_div_clk_src; with hub_cmd never pulsed (hub_cmd=0) the
+     * AHB branch cannot enable (ahb readback stayed 0) and PLL1 never
+     * locks. Program roots first, then PLL1, then re-assert. */
+    if(!gguRootClk(0x93ec,0x505)) IOLog("DIVO GPU CLK: hub root pre failed\n");
+    if(!gguRootClk(0x9318,0x303)) IOLog("DIVO GPU CLK: gmu root pre failed\n");
+    IOLog("DIVO GPU CLK: roots pre hub_cmd=%#x hub_cfg=%#x gmu_cmd=%#x gmu_cfg=%#x ahb=%#x\n",
+        gpuccRead(0x93ec),gpuccRead(0x93f0),gpuccRead(0x9318),gpuccRead(0x931c),gpuccRead(0x911c));
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],config[i-2]);
     gpuccWrite(0x1000,(gpuccRead(0x1000)&~0x10u)|0x10u);   /* bit4 = 4 */
     gpuccWrite(0x1004,1);
