@@ -425,7 +425,8 @@ bool DivoGPU::gguRootClk(uint32_t cmd,uint32_t cfg)
 {
     if(!gpuccWrite(cmd+4,cfg))return false;
     if(!gpuccWrite(cmd,gpuccRead(cmd)|1u))return false;
-    return gguPollClk(cmd,1u,1u);
+    /* Ace 5 a750_root(): the RCG update bit self-clears; poll for 0. */
+    return gguPollClk(cmd,1u,0u);
 }
 /* a750_fastclock_on(): 520 MHz Lucid OLE PLL1, GMU 260 MHz (div2), HUB 200 MHz. */
 bool DivoGPU::gpuClkPllOn()
@@ -440,8 +441,9 @@ bool DivoGPU::gpuClkPllOn()
     vote=gccRead(0x52000);gmu_cfg=gpuccRead(0x931c);hub_cfg=gpuccRead(0x93f0);
     /* Refuse only when the PLL/root looks actively owned by someone else.
      * hub_cfg already equal to the target (0x505 = HUB 200MHz) is idempotent
-     * and must not block: this device's UEFI handoff can leave it set. */
-    if((pll[0]&5)||pll[1]||(pll[4]&(1u<<25))||gmu_cfg||(hub_cfg&&hub_cfg!=0x505)) {
+     * and must not block: this device's UEFI handoff can leave it set.
+     * 0x303/0x505 are also our own GMU/HUB targets from a previous call. */
+    if((pll[0]&5)||pll[1]||(pll[4]&(1u<<25))||(gmu_cfg&&gmu_cfg!=0x303)||(hub_cfg&&hub_cfg!=0x505)) {
         IOLog("DIVO GPU CLK: pll already owned; refused pll1=%#x cmd=%#x gmu_cfg=%#x hub_cfg=%#x\n",
             pll[0],pll[1],gmu_cfg,hub_cfg);
         return false;
@@ -478,16 +480,10 @@ bool DivoGPU::gpuClkPllOn()
     }
     IOLog("DIVO GPU CLK: cbcr ahb=%#x gmu_clk=%#x smmu_clk=%#x hub_cxo=%#x\n",
         gpuccRead(0x911c),gpuccRead(0x913c),gpuccRead(0x7000),gpuccRead(0x9144));
-    /* Configure HUB/GMU RCG roots BEFORE PLL1: gpu_cc_ahb_clk hangs off
-     * gpu_cc_hub_div_clk_src; with hub_cmd never pulsed (hub_cmd=0) the
-     * AHB branch cannot enable (ahb readback stayed 0) and PLL1 never
-     * locks. Program roots first, then PLL1, then re-assert. */
-    if(!gguRootClk(0x93ec,0x505)) IOLog("DIVO GPU CLK: hub root pre failed\n");
-    if(!gguRootClk(0x9318,0x303)) IOLog("DIVO GPU CLK: gmu root pre failed\n");
-    IOLog("DIVO GPU CLK: roots pre hub_cmd=%#x hub_cfg=%#x gmu_cmd=%#x gmu_cfg=%#x ahb=%#x\n",
-        gpuccRead(0x93ec),gpuccRead(0x93f0),gpuccRead(0x9318),gpuccRead(0x931c),gpuccRead(0x911c));
+    /* Ace 5 order: program PLL1, wait LOCK, then switch the HUB/GMU roots
+     * to it. a750_bits(cc,0x1000,4,4) is bit2 of PLL1_MODE, not bit4. */
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],config[i-2]);
-    gpuccWrite(0x1000,(gpuccRead(0x1000)&~0x10u)|0x10u);   /* bit4 = 4 */
+    gpuccWrite(0x1000,(gpuccRead(0x1000)&~0x4u)|0x4u);     /* bit2 = 4 */
     gpuccWrite(0x1004,1);
     if(!gguPollClk(0x1000,0x80000000u,0x80000000u)) {
         IOLog("DIVO GPU CLK: pll1 lock timeout reg=%#x\n",gpuccRead(0x1000));
@@ -497,6 +493,8 @@ bool DivoGPU::gpuClkPllOn()
     gccWrite(0x52000,gccRead(0x52000)|(1u<<15));
     if(!gguRootClk(0x93ec,0x505)) { IOLog("DIVO GPU CLK: hub root failed\n"); return false; }
     if(!gguRootClk(0x9318,0x303)) { IOLog("DIVO GPU CLK: gmu root failed\n"); return false; }
+    IOLog("DIVO GPU CLK: roots hub_cmd=%#x hub_cfg=%#x gmu_cmd=%#x gmu_cfg=%#x ahb=%#x\n",
+        gpuccRead(0x93ec),gpuccRead(0x93f0),gpuccRead(0x9318),gpuccRead(0x931c),gpuccRead(0x911c));
     IOLog("DIVO GPU CLK: pll1_locked=%#x gmu_cfg=%#x hub_cfg=%#x vote=%#x\n",
         gpuccRead(0x1000),gpuccRead(0x931c),gpuccRead(0x93f0),gccRead(0x52000));
     return true;
@@ -512,7 +510,7 @@ bool DivoGPU::gpuClkPllOff()
     }
     gguRootClk(0x93ec,clkHubCfgSaved);
     gpuccWrite(0x1000,gpuccRead(0x1000)&~1u);gpuccWrite(0x1004,0);
-    gpuccWrite(0x1000,gpuccRead(0x1000)&~0x10u);
+    gpuccWrite(0x1000,gpuccRead(0x1000)&~0x4u);
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],clkPllSaved[i]);
     gpuccWrite(0x1004,clkPllSaved[1]);gpuccWrite(0x1000,clkPllSaved[0]);
     gccWrite(0x52000,(gccRead(0x52000)&~(1u<<15))|(clkVoteSaved&(1u<<15)));
