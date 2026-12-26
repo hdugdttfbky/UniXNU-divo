@@ -896,7 +896,7 @@ void DivoGPU::worker(void *cookie,wait_result_t)
             IOLog("DIVO GPU: command=gpu.observe phase=end observation=%u stage=%u valid_fields=%#x hardware_ready=0\n",
                 self->observations,self->powerObservation.stage,self->powerObservation.valid_fields);
         }
-        if(requests&GGT_OBSERVE && self->smmuBankFaultProbe) self->smmuBankFaultProbe();
+        if(requests&GGT_OBSERVE) self->smmuBankFaultProbe();
         if(requests&(GGT_STATUS|GGT_OBSERVE))self->reportStatus();
         self->gunyahPeriodic();
         /* Answer firmware memory requests only while pinned and healthy. The
