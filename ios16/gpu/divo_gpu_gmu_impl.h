@@ -438,7 +438,10 @@ bool DivoGPU::gpuClkPllOn()
     if(!gpuClkEnsureWindows())return false;
     for(unsigned i=0;i<13;i++)pll[i]=gpuccRead(pll_offsets[i]);
     vote=gccRead(0x52000);gmu_cfg=gpuccRead(0x931c);hub_cfg=gpuccRead(0x93f0);
-    if((pll[0]&5)||pll[1]||(pll[4]&(1u<<25))||gmu_cfg||hub_cfg) {
+    /* Refuse only when the PLL/root looks actively owned by someone else.
+     * hub_cfg already equal to the target (0x505 = HUB 200MHz) is idempotent
+     * and must not block: this device's UEFI handoff can leave it set. */
+    if((pll[0]&5)||pll[1]||(pll[4]&(1u<<25))||gmu_cfg||(hub_cfg&&hub_cfg!=0x505)) {
         IOLog("DIVO GPU CLK: pll already owned; refused pll1=%#x cmd=%#x gmu_cfg=%#x hub_cfg=%#x\n",
             pll[0],pll[1],gmu_cfg,hub_cfg);
         return false;
