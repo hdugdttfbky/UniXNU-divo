@@ -519,6 +519,16 @@ int DivoGPU::gpuClkScmGpuInit()
 {
     uint64_t answer=0;
     static const uint64_t args[10]={9};
+    /* platformCall refuses with 7 until platformPrepare() has run; the
+     * secure path normally enters via platformCommand(1). Prepare on
+     * demand (requires manualMemoryPinned from gpu.hfi.pin). */
+    if(!platformPrepared) {
+        if(!platformPrepare()) {
+            IOLog("DIVO GPU CLK: scm platform_prepare_failed\n");
+            return 7;
+        }
+        IOLog("DIVO GPU CLK: scm platform_prepared=1\n");
+    }
     int code=platformCall(0x42002801,1,args,false);
     answer=scmState.last_output.x[1];
     IOLog("DIVO GPU CLK: scm gpu_init request=9 code=%d answer=%#llx\n",code,(unsigned long long)answer);
