@@ -449,6 +449,22 @@ bool DivoGPU::gpuClkPllOn()
     for(unsigned i=0;i<13;i++)clkPllSaved[i]=pll[i];
     clkVoteSaved=vote;clkGmuCfgSaved=gmu_cfg;clkHubCfgSaved=hub_cfg;
     clkPllOwned=true;
+    /* Ace 5 stage 3: bring up the CX domain before touching GPUCC.
+     * cx_gdscr bit0=0 means collapsed; clear bit0 to request power and
+     * wait for cx_hw bit31=1. Without CX active the GPUCC writes (CBCR,
+     * PLL1) are silently ignored, which is why ahb stayed 0. */
+    {
+        uint32_t cx=gpuccRead(0x9108);
+        IOLog("DIVO GPU CLK: cx_before gdscr=%#x hw=%#x\n",cx,gpuccRead(0x9168));
+        if(!(cx&1)) {
+            gpuccWrite(0x9108,cx&~1u);
+            if(!gguPollClk(0x9168,0x80000000u,0x80000000u))
+                IOLog("DIVO GPU CLK: cx enable timeout gdscr=%#x hw=%#x\n",
+                    gpuccRead(0x9108),gpuccRead(0x9168));
+        }
+        IOLog("DIVO GPU CLK: cx_after gdscr=%#x hw=%#x\n",
+            gpuccRead(0x9108),gpuccRead(0x9168));
+    }
     /* Ace 5 stage 4: enable the GPUCC CBCR roots (AHB/CXO/GMU/HUB) before
      * programming PLL1. Without them the PLL1 lock bit never asserts. */
     static const uint32_t cbcr[8][2]={{0x9318,2},{0x93ec,2},{0x93e8,1},{0x911c,1},
