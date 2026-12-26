@@ -456,7 +456,12 @@ bool DivoGPU::gpuClkPllOn()
     for(unsigned i=0;i<8;i++) {
         clkCbcrSaved[i]=gpuccRead(cbcr[i][0]);
         gpuccWrite(cbcr[i][0],clkCbcrSaved[i]|cbcr[i][1]);
+        if(!gguPollClk(cbcr[i][0],0x80000000u,0u))
+            IOLog("DIVO GPU CLK: cbcr %#x busy after enable reg=%#x\n",
+                cbcr[i][0],gpuccRead(cbcr[i][0]));
     }
+    IOLog("DIVO GPU CLK: cbcr ahb=%#x gmu_clk=%#x smmu_clk=%#x hub_cxo=%#x\n",
+        gpuccRead(0x911c),gpuccRead(0x913c),gpuccRead(0x7000),gpuccRead(0x9144));
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],config[i-2]);
     gpuccWrite(0x1000,(gpuccRead(0x1000)&~0x10u)|0x10u);   /* bit4 = 4 */
     gpuccWrite(0x1004,1);
