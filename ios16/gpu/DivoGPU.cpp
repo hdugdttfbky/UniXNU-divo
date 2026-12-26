@@ -799,9 +799,14 @@ void DivoGPU::hfiCommand(unsigned requests)
         /* Vendor gen7_hfi_send rings GEN7_GMU_HOST2GMU_INTR_SET (0x1f994 ->
          * phys 0x3d7e650) after publishing the queue. Without it the GMU
          * never sees the packet and the reply queue stays empty. */
-        if(!e)platformWrite(0x3d7e650,1);
+        uint32_t d[8]={0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu};
+        if(!e) {
+            platformWrite(0x3d7e650,1);
+            __asm__ volatile("dsb sy" ::: "memory");
+            for(unsigned i=0;i<8;++i){uint32_t v=0xffffffffu;if(gmuReadWord(this,0x1f994+i,&v))v=0xffffffffu;d[i]=v;}
+        }
         IOLog("DIVO GPU HFI: query code=%d header=%#x property=125 doorbell_pending=%u\n",e,msg[0],!e);
-        if(!e) IOLog("DIVO GPU HFI: intr_rawinfo=%#x set=%#x clr=%#x en0=%#x hfi_status=%#x\n",platformRead(0x3d7e658),platformRead(0x3d7e650),platformRead(0x3d7e654),platformRead(0x3d7e65c),platformRead(0x3d7e600));
+        if(!e) IOLog("DIVO GPU HFI: dbg set=%#x clr=%#x info=%#x mask=%#x set2=%#x clr2=%#x info2=%#x mask2=%#x\n",d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7]);
     }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;
