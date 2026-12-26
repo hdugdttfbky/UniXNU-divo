@@ -95,6 +95,8 @@ struct DivoGPU {
     bool gpuClkPllOn();
     bool gpuClkPllOff();
     bool gpuClkEnsureWindows();
+    bool gguPollClk(uint32_t, uint32_t, uint32_t);
+    bool gguRootClk(uint32_t, uint32_t);
     int gpuClkScmGpuInit();
     int gpuClkCommand();
     struct ggs_regs lastScmOutput;

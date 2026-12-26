@@ -247,6 +247,8 @@ class DivoGPU : public IOService {
     bool gpuClkPllOn();
     bool gpuClkPllOff();
     bool gpuClkEnsureWindows();
+    bool gguPollClk(uint32_t,uint32_t,uint32_t);
+    bool gguRootClk(uint32_t,uint32_t);
     int gpuClkScmGpuInit();
     bool gmuWindowMapped,gmuActive,gmuFaulted,smmuActive;
     unsigned gmuLoadCalls,gmuStartCalls,smmuAsid,smmuBank,smmuSlot;

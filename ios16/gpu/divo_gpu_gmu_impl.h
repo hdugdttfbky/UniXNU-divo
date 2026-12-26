@@ -412,20 +412,20 @@ bool DivoGPU::gccWrite(uint32_t offset,uint32_t value)
     return true;
 }
 /* Poll a GPUCC register for (value & mask) == expected, 10us steps. */
-static bool gguPollClk(DivoGPU *self,uint32_t offset,uint32_t mask,uint32_t expected)
+bool DivoGPU::gguPollClk(uint32_t offset,uint32_t mask,uint32_t expected)
 {
     for(unsigned n=0;n<2000;n++) {
-        if((self->gpuccRead(offset)&mask)==expected)return true;
+        if((gpuccRead(offset)&mask)==expected)return true;
         IODelay(10);
     }
     return false;
 }
 /* Ace 5's a750_root(): program the RCG CFG register then pulse CMD.bit0. */
-static bool gguRootClk(DivoGPU *self,uint32_t cmd,uint32_t cfg)
+bool DivoGPU::gguRootClk(uint32_t cmd,uint32_t cfg)
 {
-    if(!self->gpuccWrite(cmd+4,cfg))return false;
-    if(!self->gpuccWrite(cmd,self->gpuccRead(cmd)|1u))return false;
-    return gguPollClk(self,cmd,1u,1u);
+    if(!gpuccWrite(cmd+4,cfg))return false;
+    if(!gpuccWrite(cmd,gpuccRead(cmd)|1u))return false;
+    return gguPollClk(cmd,1u,1u);
 }
 /* a750_fastclock_on(): 520 MHz Lucid OLE PLL1, GMU 260 MHz (div2), HUB 200 MHz. */
 bool DivoGPU::gpuClkPllOn()
@@ -449,14 +449,14 @@ bool DivoGPU::gpuClkPllOn()
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],config[i-2]);
     gpuccWrite(0x1000,(gpuccRead(0x1000)&~0x10u)|0x10u);   /* bit4 = 4 */
     gpuccWrite(0x1004,1);
-    if(!gguPollClk(this,0x1000,0x80000000u,0x80000000u)) {
+    if(!gguPollClk(0x1000,0x80000000u,0x80000000u)) {
         IOLog("DIVO GPU CLK: pll1 lock timeout reg=%#x\n",gpuccRead(0x1000));
         return false;
     }
     gpuccWrite(0x1000,gpuccRead(0x1000)|1u);               /* bit0 = 1 */
     gccWrite(0x52000,gccRead(0x52000)|(1u<<15));
-    if(!gguRootClk(this,0x93ec,0x505)) { IOLog("DIVO GPU CLK: hub root failed\n"); return false; }
-    if(!gguRootClk(this,0x9318,0x303)) { IOLog("DIVO GPU CLK: gmu root failed\n"); return false; }
+    if(!gguRootClk(0x93ec,0x505)) { IOLog("DIVO GPU CLK: hub root failed\n"); return false; }
+    if(!gguRootClk(0x9318,0x303)) { IOLog("DIVO GPU CLK: gmu root failed\n"); return false; }
     IOLog("DIVO GPU CLK: pll1_locked=%#x gmu_cfg=%#x hub_cfg=%#x vote=%#x\n",
         gpuccRead(0x1000),gpuccRead(0x931c),gpuccRead(0x93f0),gccRead(0x52000));
     return true;
@@ -466,11 +466,11 @@ bool DivoGPU::gpuClkPllOff()
     static const uint32_t pll_offsets[13]={0x1000,0x1004,0x1010,0x1014,0x1018,0x101c,
         0x1020,0x1024,0x1028,0x102c,0x1030,0x1034,0x1038};
     if(!clkPllOwned)return true;
-    if(!gguRootClk(this,0x9318,clkGmuCfgSaved)) {
+    if(!gguRootClk(0x9318,clkGmuCfgSaved)) {
         IOLog("DIVO GPU CLK: root restore failed; retain parent clocks\n");
         return false;
     }
-    gguRootClk(this,0x93ec,clkHubCfgSaved);
+    gguRootClk(0x93ec,clkHubCfgSaved);
     gpuccWrite(0x1000,gpuccRead(0x1000)&~1u);gpuccWrite(0x1004,0);
     gpuccWrite(0x1000,gpuccRead(0x1000)&~0x10u);
     for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],clkPllSaved[i]);
