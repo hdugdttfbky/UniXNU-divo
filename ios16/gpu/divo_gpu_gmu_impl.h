@@ -208,6 +208,17 @@ int DivoGPU::gmuHfiFn(void *cookie)
     ops=self->gmuOps();config=self->gmuConfigValues();
     return ggb_prepare_hfi(&ops,&self->gmuState,&config);
 }
+/* Vendor order: PDC/RSC ucode is loaded after reset release and before HFI_CTRL_INIT.
+ * (gen7_gmu_first_boot: gen7_load_pdc_ucode/gen7_load_rsc_ucode -> gen7_gmu_hfi_start) */
+int DivoGPU::gmuPdcRscFn(void *cookie)
+{
+    DivoGPU *self=(DivoGPU *)cookie;
+    int e;
+    if(!self)return GGM_ARGUMENT;
+    e=gmuLoadPdcRsc();
+    IOLog("DIVO GPU GMU: pdc_rsc stage=pre-hfi result=%d\n",e);
+    return e?GGM_PREREQUISITE:GGM_OK;
+}
 int DivoGPU::gmuHealthyFn(void *cookie)
 {
     DivoGPU *self=(DivoGPU *)cookie;
@@ -218,6 +229,7 @@ struct gg_gmu_ops DivoGPU::gmuOps()
     struct gg_gmu_ops ops={this,gmuReadWord,gmuWriteWord,gmuBarrierFn,gmuWaitFn,
         gmuPreconditions,gmuRamMatches,gmuConfigureFn,gmuHfiFn,gmuHealthyFn,
         divo_gpu_log_event};
+    ops.pdc_rsc=gmuPdcRscFn;
     return ops;
 }
 void DivoGPU::gmuReport()
@@ -280,10 +292,6 @@ int DivoGPU::gmuCommand(unsigned action)
         gmuReport();
         IOLog("DIVO GPU GMU: command=start result=%d gmu_started=%u acceleration=0\n",
             result,gmuActive);
-        if(!result) {
-            int rsc=gmuLoadPdcRsc();
-            IOLog("DIVO GPU GMU: pdc_rsc result=%d\n",rsc);
-        }
         return result?1:0;
     }
     return 1;

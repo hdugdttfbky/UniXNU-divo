@@ -26,6 +26,8 @@ struct gg_gmu_ops {
     int (*configure_boot)(void *);
     /* After FW ready: discover GPU features and reset/publish HFI queues. */
     int (*prepare_hfi)(void *);
+    /* Optional: PDC/RSC microcode load, must run before HFI_CTRL_INIT. */
+    int (*pdc_rsc)(void *);
     int (*healthy)(void *); /* 1 only with no observed hardware fault. */
     gg_trace_fn trace;
 };
@@ -173,6 +175,8 @@ static inline int gg_gmu_start(const struct gg_gmu_ops *o,struct gg_gmu_state *s
     e=o->prepare_hfi(o->cookie);
     gg_record_full(&s->diag,o->trace,o->cookie,GGD_GMU,s->phase,GGD_CONFIGURE,0,0,0,GGD_NATIVE,0,e?GGM_PREREQUISITE:0,e,0);
     if(e) return gg_gmu_abort(o,s,GGM_PREREQUISITE);
+    /* Vendor order: PDC/RSC ucode is loaded before HFI_CTRL_INIT is written. */
+    if(o->pdc_rsc) { e=o->pdc_rsc(o->cookie); if(e) return gg_gmu_abort(o,s,e); }
     if (gg_gmu_write(o,s,GGM_HFI_INIT,1,0) || gg_gmu_barrier(o,s,0)) return gg_gmu_abort(o,s,GGM_IO);
     s->phase=6; e=gg_gmu_poll(o,s,GGM_HFI_STATUS,1,1);
     if (e) return gg_gmu_abort(o,s,e);

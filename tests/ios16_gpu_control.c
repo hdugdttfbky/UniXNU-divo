@@ -195,7 +195,7 @@ static void stock_tables(const struct gg_fw_block *blocks,size_t count)
 static void gmu_tests(const char *path)
 {
     struct gmu_peer *f=malloc(sizeof(*f));struct gg_gmu_state s={0};unsigned i,after,n;
-    struct gg_gmu_ops o={f,gr,gw,gb,delay,gpre,gram,configure,hfi,healthy,trace};
+    struct gg_gmu_ops o={f,gr,gw,gb,delay,gpre,gram,configure,hfi,NULL,healthy,trace};
     assert(f);greset(f);s.loaded=1;s.retain_resources=1;
     assert(!gg_gmu_start(&o,&s) && s.hfi_ready);n=f->calls;++cases;
     for(after=0;after<2;++after)for(i=1;i<=n;++i) {

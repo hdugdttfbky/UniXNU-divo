@@ -51,7 +51,7 @@ static void trace(void *p, const struct gg_event *e) { (void)p; (void)e; }
 
 static struct gg_gmu_ops make_ops(struct fixture *f)
 {
-    struct gg_gmu_ops o = { f, gr, gw, gb, wait_us, pre, ram, fconfigure, fhfi, healthy, trace };
+    struct gg_gmu_ops o = { f, gr, gw, gb, wait_us, pre, ram, fconfigure, fhfi, NULL, healthy, trace };
     return o;
 }
 static int fconfigure(void *p)

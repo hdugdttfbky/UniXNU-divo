@@ -76,6 +76,7 @@ struct DivoGPU {
     static int gmuRamMatches(void *, uint32_t, const uint8_t *, size_t);
     static int gmuConfigureFn(void *);
     static int gmuHfiFn(void *);
+    static int gmuPdcRscFn(void *);
     static int gmuHealthyFn(void *);
 };
 #include "divo_gpu_gmu_impl.h"
