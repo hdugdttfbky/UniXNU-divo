@@ -123,7 +123,7 @@ public:
     bool manualMemoryPinned=false,platformPoisoned=false,fenceMapped=false;
     void *gunyahWorker=nullptr;
     uint32_t platformRead(uint64_t){return 0xffffffffu;}
-    int gmuReadWord(void *,uint32_t,uint32_t){return 1;} /* no live GMU window */
+    int gmuReadWord(void *,uint32_t,uint32_t *){return 1;} /* no live GMU window */
     int gmuWriteWord(void *,uint32_t,uint32_t){return 1;}
     int auditFenceMappings(){platformPoisoned=true;return 8;}
     unsigned hfiIndex=0,hfiSequence=0,hfiLastHeader=0;
