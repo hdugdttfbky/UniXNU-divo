@@ -116,6 +116,7 @@ public:
     void releaseResources(){++resourceAttempts;if(!manualMemoryPinned)++resourcesFreed;}
     void observePower(){++observations;}
     void reportStatus(){}
+    void smmuBankFaultProbe(){}
     void hfiCommand(unsigned){}
     void devCommand(const uint32_t *args) {
         assert(args[1]==22);
