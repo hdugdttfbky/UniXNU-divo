@@ -66,7 +66,6 @@ struct DivoGPU {
     void platformWrite(uint64_t, uint32_t);
     uint32_t platformRead(uint64_t){return 0;}
     static const unsigned hfiIndex=0;
-    void gmuFwStateDump() {}
     struct ggb_config gmuConfigValues();
     struct gg_gmu_ops gmuOps();
     int gmuCommand(unsigned);
