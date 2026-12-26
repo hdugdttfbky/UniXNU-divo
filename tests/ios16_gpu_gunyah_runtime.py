@@ -117,6 +117,7 @@ public:
     void observePower(){++observations;}
     void reportStatus(){}
     void smmuBankFaultProbe(){}
+    void gmuFwStateDump(){}
     void hfiCommand(unsigned){}
     void devCommand(const uint32_t *args) {
         assert(args[1]==22);
