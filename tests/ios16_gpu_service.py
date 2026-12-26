@@ -207,6 +207,7 @@ public:
     void gunyahPeriodic(){}
     void stopGunyah(){}
     void hfiCommand(unsigned);
+    void smmuBankFaultProbe(){}
     int gmuCommand(unsigned){return 1;} /* IOKit + SID5 prerequisites absent */
     /* Resident SMMU glue: the report/stop/worker calls are checked as
      * no-ops here; the real adapter lives in divo_gpu_smmu_impl.h and the
