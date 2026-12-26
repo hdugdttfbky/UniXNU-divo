@@ -194,7 +194,7 @@ int DivoGPU::gmuConfigureFn(void *cookie)
      * CM3 itself boots from TCM and reports FW ready. GEN7_GBIF_HALT is in the
      * GPU register namespace (0x3c45), not the GMU window, so it goes through
      * platformWrite. */
-    platformWrite(0x3d0f114u,0);
+    self->platformWrite(0x3d0f114u,0);
     __asm__ volatile("dsb sy" ::: "memory");
     ops=self->gmuOps();config=self->gmuConfigValues();
     return ggb_configure(&ops,&self->gmuState,&config);
