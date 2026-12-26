@@ -35,6 +35,7 @@ void IODelay(unsigned);
 void *IOMalloc(size_t);
 void IOFree(void *, size_t);
 void IOLog(const char *, ...);
+#include "divo_gpu_platform.h"
 #include "divo_gpu_pack.h"
 #include "divo_gpu_memory.h"
 #include "divo_gpu_gmu_boot.h"
