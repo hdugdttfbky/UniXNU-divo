@@ -115,7 +115,14 @@ static void configure_sequence(void)
     check_reg(&f, GGB_GENERAL_10, 0x07090100u);
     check_reg(&f, GGB_GENERAL_8, 0x6003000fu);
     check_reg(&f, GGB_GENERAL_9, 0);
-    assert(f.writes == 12);
+    check_reg(&f, GGB_POWER_CFG_SYS_BUS, 1);
+    check_reg(&f, GGB_POWER_CFG_ICACHE, 1);
+    check_reg(&f, GGB_POWER_CFG_DCACHE, 1);
+    check_reg(&f, GGB_GMU2HOST_INTR_CLR, ~0u);
+    check_reg(&f, GGB_GMU2HOST_INTR_MASK, ~(0x1u | 0x2u | 0x4u | 0x8000u));
+    check_reg(&f, GGB_AO_HOST_INTR_CLR, ~0u);
+    check_reg(&f, GGB_AO_HOST_INTR_MASK, ~(0x1u | 0x8u | 0x20u));
+    assert(f.writes == 20);
     /* A configure call without an attempted load is refused before any write. */
     fresh(&f);
     o = make_ops(&f);
