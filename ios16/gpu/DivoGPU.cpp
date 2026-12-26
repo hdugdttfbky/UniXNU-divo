@@ -883,6 +883,7 @@ void DivoGPU::worker(void *cookie,wait_result_t)
         if(requests&GGT_GMU_LOAD)self->gmuCommand(1);
         if(requests&GGT_GMU_START)self->gmuCommand(2);
         if(requests&GGT_GMU_STATUS)self->gmuCommand(0);
+        if(requests&GGT_HFI_DOOR)self->gmuDoorCommand();
         if(requests&GGT_STACK)self->stackPlan();
         if(requests&GGT_SHARE)self->shareCommand();
         if(requests&GGT_SMMU) {

@@ -118,6 +118,7 @@ public:
     void reportStatus(){}
     void smmuBankFaultProbe(){}
     void gmuFwStateDump(){}
+    int gmuDoorCommand(){return 1;} /* IOKit + GMU window absent */
     void hfiCommand(unsigned){}
     void devCommand(const uint32_t *args) {
         assert(args[1]==22);

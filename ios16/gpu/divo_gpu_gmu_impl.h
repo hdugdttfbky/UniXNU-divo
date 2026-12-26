@@ -235,6 +235,39 @@ struct gg_gmu_ops DivoGPU::gmuOps()
     ops.pdc_rsc=gmuPdcRscFn;
     return ops;
 }
+/* HFI doorbell diagnosis: read HOST2GMU_INTR_SET/CLR/RAW_INFO/EN_0/INFO_0
+ * (0x1f994..0x1f99b) and GMU2HOST set/clr/info/mask, then (diagnostic only)
+ * enable EN_0 bits 0..3 and ping the doorbell so a following gpu.hfi.query
+ * shows whether the GMU now consumes CMDQ. */
+int DivoGPU::gmuHfiDoor()
+{
+    uint32_t v=0xffffffffu;
+    gmuReadWord(this,0x1f994,&v); IOLog("DIVO GPU HFI: door set=%#x\n",v);
+    gmuReadWord(this,0x1f995,&v); IOLog("DIVO GPU HFI: door clr=%#x\n",v);
+    gmuReadWord(this,0x1f996,&v); IOLog("DIVO GPU HFI: door raw=%#x\n",v);
+    gmuReadWord(this,0x1f997,&v); IOLog("DIVO GPU HFI: door en0=%#x\n",v);
+    gmuReadWord(this,0x1f99b,&v); IOLog("DIVO GPU HFI: door info0=%#x\n",v);
+    gmuReadWord(this,0x1f992,&v); IOLog("DIVO GPU HFI: door g2h_info=%#x\n",v);
+    gmuReadWord(this,0x1f993,&v); IOLog("DIVO GPU HFI: door g2h_mask=%#x\n",v);
+    gmuReadWord(this,0x1f991,&v); IOLog("DIVO GPU HFI: door g2h_clr=%#x\n",v);
+    gmuReadWord(this,0x1f990,&v); IOLog("DIVO GPU HFI: door g2h_set=%#x\n",v);
+    gmuWriteWord(this,0x1f997,0xffffffffu);
+    gmuBarrierFn(this);
+    gmuReadWord(this,0x1f997,&v); IOLog("DIVO GPU HFI: door en0_after=%#x\n",v);
+    gmuWriteWord(this,0x1f994,1u);
+    gmuBarrierFn(this);
+    gmuReadWord(this,0x1f996,&v); IOLog("DIVO GPU HFI: door raw_after=%#x\n",v);
+    gmuReadWord(this,0x1f99b,&v); IOLog("DIVO GPU HFI: door info0_after=%#x\n",v);
+    gmuReadWord(this,0x1f994,&v); IOLog("DIVO GPU HFI: door set_after=%#x\n",v);
+    /* Periodic re-ping: leave the doorbell bit set again after the first
+     * spurious clear; the GMU samples the level, not just the edge. */
+    gmuWriteWord(this,0x1f994,1u);
+    gmuBarrierFn(this);
+    gmuReadWord(this,0x1f996,&v); IOLog("DIVO GPU HFI: door raw_after2=%#x\n",v);
+    gmuReadWord(this,0x1f99b,&v); IOLog("DIVO GPU HFI: door info0_after2=%#x\n",v);
+    gmuReadWord(this,0x1f994,&v); IOLog("DIVO GPU HFI: door set_after2=%#x\n",v);
+    return 0;
+}
 void DivoGPU::gmuFwStateDump()
 {
     uint32_t v;
@@ -256,6 +289,15 @@ void DivoGPU::gmuReport()
         gmuState.loaded,gmuActive,gmuState.reset_released,gmuState.fw_ready,
         gmuState.hfi_ready,gmuState.writes,gg_phase_name(GGD_GMU,gmuState.phase),
         (int)gmuState.error,gmuState.quarantined,gmuLoadCalls,gmuStartCalls);
+}
+int DivoGPU::gmuDoorCommand()
+{
+    if(!manualMemoryPinned || !gmuActive || !smmuActive){
+        IOLog("DIVO GPU HFI: door rejected reason=not-active pin=%u gmu=%u smmu=%u\n",
+            manualMemoryPinned,gmuActive,smmuActive);
+        return 1;
+    }
+    return gmuHfiDoor();
 }
 int DivoGPU::gmuCommand(unsigned action)
 {

@@ -209,6 +209,7 @@ public:
     void hfiCommand(unsigned);
     void smmuBankFaultProbe(){}
     void gmuFwStateDump(){}
+    int gmuDoorCommand(){return 1;} /* IOKit + GMU window absent */
     int gmuCommand(unsigned){return 1;} /* IOKit + SID5 prerequisites absent */
     /* Resident SMMU glue: the report/stop/worker calls are checked as
      * no-ops here; the real adapter lives in divo_gpu_smmu_impl.h and the

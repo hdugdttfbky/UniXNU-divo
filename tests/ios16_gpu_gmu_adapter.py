@@ -44,7 +44,7 @@ void IOLog(const char *, ...);
 #include "divo_gpu_terminal.h"
 struct DivoGPU {
     unsigned mode, reservationCount, firmwarePowerState;
-    bool hostPrepared, firmwareVerified, smmuActive, gmuFaulted;
+    bool hostPrepared, firmwareVerified, smmuActive, gmuFaulted, manualMemoryPinned;
     bool gmuWindowMapped, gmuActive;
     struct gpp_report firmwarePower;
     struct gg_gmu_state gmuState;
@@ -81,6 +81,8 @@ struct DivoGPU {
     static int gmuHfiFn(void *);
     static int gmuPdcRscFn(void *);
     static int gmuHealthyFn(void *);
+    int gmuHfiDoor();
+    int gmuDoorCommand();
 };
 #include "divo_gpu_gmu_impl.h"
 int main() { return 0; }
