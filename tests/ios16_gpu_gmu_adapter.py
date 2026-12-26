@@ -102,6 +102,8 @@ struct DivoGPU {
     int gpuClkCommand();
     struct ggs_regs lastScmOutput;
     struct ggs_state scmState;
+    bool platformPrepared;
+    bool platformPrepare();
     int platformCall(uint32_t, uint32_t, const uint64_t *, bool);
 };
 #include "divo_gpu_gmu_impl.h"
