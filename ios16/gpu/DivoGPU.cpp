@@ -258,6 +258,7 @@ class DivoGPU : public IOService {
     static int smmuBarrierFn(void *);
     static int smmuLeaseFn(void *,unsigned,unsigned,unsigned);
     static int smmuQuiescentFn(void *);
+    void smmuBankFaultProbe();
     static int smmuPublishTablesFn(void *,const ArmSmmu4KConfig *,const ArmSmmu4KResult *);
     static int smmuReleaseLeaseFn(void *);
     bool gmuEnsureWindow();
@@ -895,6 +896,7 @@ void DivoGPU::worker(void *cookie,wait_result_t)
             IOLog("DIVO GPU: command=gpu.observe phase=end observation=%u stage=%u valid_fields=%#x hardware_ready=0\n",
                 self->observations,self->powerObservation.stage,self->powerObservation.valid_fields);
         }
+        if(requests&GGT_OBSERVE && self->smmuBankFaultProbe) self->smmuBankFaultProbe();
         if(requests&(GGT_STATUS|GGT_OBSERVE))self->reportStatus();
         self->gunyahPeriodic();
         /* Answer firmware memory requests only while pinned and healthy. The
