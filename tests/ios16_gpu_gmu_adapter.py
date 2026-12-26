@@ -88,6 +88,7 @@ struct DivoGPU {
     IOMemoryMap *gpuccMap, *gccMap;
     bool gpuccMapped, gccMapped, clkPllOwned;
     uint32_t clkPllSaved[13], clkVoteSaved, clkGmuCfgSaved, clkHubCfgSaved;
+    uint32_t clkCbcrSaved[8];
     bool gpuccWrite(uint32_t, uint32_t);
     uint32_t gpuccRead(uint32_t);
     bool gccWrite(uint32_t, uint32_t);
