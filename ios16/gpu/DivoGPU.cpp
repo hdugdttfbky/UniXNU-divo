@@ -278,6 +278,7 @@ class DivoGPU : public IOService {
     static int gmuConfigureFn(void *);
     static int gmuHfiFn(void *);
     static int gmuPdcRscFn(void *);
+    void gmuFwStateDump();
     static int gmuHealthyFn(void *);
     struct ggp_report powerObservation;
     struct gpp_report firmwarePower;
@@ -897,6 +898,7 @@ void DivoGPU::worker(void *cookie,wait_result_t)
                 self->observations,self->powerObservation.stage,self->powerObservation.valid_fields);
         }
         if(requests&GGT_OBSERVE) self->smmuBankFaultProbe();
+        if(requests&GGT_OBSERVE) self->gmuFwStateDump();
         if(requests&(GGT_STATUS|GGT_OBSERVE))self->reportStatus();
         self->gunyahPeriodic();
         /* Answer firmware memory requests only while pinned and healthy. The

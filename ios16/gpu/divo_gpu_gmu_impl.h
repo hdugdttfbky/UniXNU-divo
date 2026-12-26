@@ -235,6 +235,20 @@ struct gg_gmu_ops DivoGPU::gmuOps()
     ops.pdc_rsc=gmuPdcRscFn;
     return ops;
 }
+void DivoGPU::gmuFwStateDump()
+{
+    uint32_t v;
+    static const uint32_t regs[15]={0x1f8d0,0x1f8ec,0x1f8c3,0x23b0c,0x23b0d,0x23b0e,0x23b0f,0x23b10,0x23b13,0x23b15,0x23b30,0x1f9f0,0x1f8a0,0x1f880,0x1f881};
+    IOLog("DIVO GPU GMU FWSTATE: gfx_clk=%#x rpmh_pwr=%#x keepalive=%#x ao_busy=%#x ao_busy2=%#x\n",
+        gmuReadWord(this,regs[0],&v)?0:v,gmuReadWord(this,regs[1],&v)?0:v,gmuReadWord(this,regs[2],&v)?0:v,gmuReadWord(this,regs[3],&v)?0:v,gmuReadWord(this,regs[4],&v)?0:v);
+    IOLog("DIVO GPU GMU FWSTATE: fence_ctrl=%#x fence_status=%#x rbbm_int=%#x lpac_busy=%#x lm_hshake=%#x\n",
+        gmuReadWord(this,regs[7],&v)?0:v,gmuReadWord(this,regs[8],&v)?0:v,gmuReadWord(this,regs[9],&v)?0:v,gmuReadWord(this,regs[10],&v)?0:v,gmuReadWord(this,regs[11],&v)?0:v);
+    IOLog("DIVO GPU GMU FWSTATE: perf_en=%#x cx_ao_lo=%#x cx_ao_hi=%#x gbif_halt=%#x gbif_ack=%#x\n",
+        gmuReadWord(this,regs[12],&v)?0:v,gmuReadWord(this,regs[13],&v)?0:v,gmuReadWord(this,regs[14],&v)?0:v,platformRead(0x3c45u*4u),platformRead(0x3c46u*4u));
+    volatile uint32_t *w=(volatile uint32_t *)allocations[hfiIndex]->getBytesNoCopy();
+    IOLog("DIVO GPU GMU FWSTATE: q0_ring=%#x,%#x,%#x,%#x q1_ring=%#x,%#x,%#x,%#x\n",w[848],w[849],w[850],w[851],w[848+1024],w[848+1025],w[848+1026],w[848+1027]);
+    IOLog("DIVO GPU GMU FWSTATE: cmdq_rw=%u/%u msgq_rw=%u/%u dbgq_rw=%u/%u\n",w[6+10],w[6+11],w[6+12+10],w[6+12+11],w[6+24+10],w[6+24+11]);
+}
 void DivoGPU::gmuReport()
 {
     IOLog("DIVO GPU GMU: power_prepared=%u smmu_active=%u window=%u loaded=%u started=%u reset_released=%u fw_ready=%u hfi_ready=%u writes=%u phase=%s error=%d quarantine=%u load_calls=%u start_calls=%u\n",
