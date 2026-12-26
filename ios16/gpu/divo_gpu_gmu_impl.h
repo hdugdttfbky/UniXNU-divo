@@ -53,7 +53,10 @@ bool DivoGPU::gmuAuxWrite(unsigned which,uint32_t word,uint32_t value)
  * microcode and put the GPU PDC into auto-enable before HFI is brought up. */
 int DivoGPU::gmuLoadPdcRsc()
 {
-    if(!gmuActive || gmuFaulted || !gmuEnsureAuxWindows())return 1;
+    /* Runs inside gmu start: after reset release and before HFI_CTRL_INIT.
+     * gmuActive is only set after the whole start succeeds, so gate on the
+     * reset release state instead of gmuActive here. */
+    if(!gmuState.reset_released || !gmuState.fw_ready || gmuFaulted || !gmuEnsureAuxWindows())return 1;
     /* gen7_load_pdc_ucode: GEN7_PDC_GPU_SEQ_START_ADDR=0x1148, ENABLE_PDC=0x1140 */
     if(!gmuAuxWrite(1,0x1148,0) || !gmuAuxWrite(1,0x1140,0x80000001u))return 2;
     /* gen7_load_rsc_ucode: RSCC registers in vendor word offsets */
