@@ -83,6 +83,22 @@ struct DivoGPU {
     static int gmuHealthyFn(void *);
     int gmuHfiDoor();
     int gmuDoorCommand();
+    IOMemoryDescriptor *gpuccMemory, *gccMemory;
+    IOMemoryMap *gpuccMap, *gccMap;
+    bool gpuccMapped, gccMapped, clkPllOwned;
+    uint32_t clkPllSaved[13], clkVoteSaved, clkGmuCfgSaved, clkHubCfgSaved;
+    bool gpuccWrite(uint32_t, uint32_t);
+    uint32_t gpuccRead(uint32_t);
+    bool gccWrite(uint32_t, uint32_t);
+    uint32_t gccRead(uint32_t);
+    bool gpuClkPllOn();
+    bool gpuClkPllOff();
+    bool gpuClkEnsureWindows();
+    int gpuClkScmGpuInit();
+    int gpuClkCommand();
+    struct ggs_regs lastScmOutput;
+    struct ggs_state scmState;
+    int platformCall(uint32_t, uint32_t, const uint64_t *, bool);
 };
 #include "divo_gpu_gmu_impl.h"
 int main() { return 0; }

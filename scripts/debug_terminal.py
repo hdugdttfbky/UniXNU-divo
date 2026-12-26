@@ -24,7 +24,7 @@ DEVICE_COMMANDS = ('help', 'ping', 'status', 'replay', 'sample', 'features',
                    'audio.status','audio.map','audio.preflight','audio.start','audio.stop','audio.test',
                    'modem.status','modem.start','modem.stop','modem.suspend','modem.resume',
                    'gpu.hfi.pin','gpu.hfi.status','gpu.hfi.query','gpu.hfi.poll','gpu.hfi.log',
-                   'gpu.gmu.load','gpu.gmu.start','gpu.gmu.status','gpu.hfi.door','gpu.stack','gpu.share',
+                   'gpu.gmu.load','gpu.gmu.start','gpu.gmu.status','gpu.hfi.door','gpu.clk','gpu.stack','gpu.share',
                    'screen.start','screen.stop','screen.snapshot',
                    'input.status','input.release','input.keepalive')
 TOPICS = {
@@ -54,6 +54,7 @@ HELP = '''Device commands (new kernel needed except help/ping/status/replay/samp
   gpu.hfi.poll            drain bounded HFI reply/debug packets
   gpu.hfi.log             read the first 64 words of the GMU log buffer
   gpu.hfi.door            read HOST2GMU_INTR_* and ping the CMDQ doorbell (diagnostic writes)
+  gpu.clk                 read GPUCC state, SCM GPU_INIT_REGS(9) and 520MHz PLL1 (diagnostic writes)
   audio.status           audio implementation stage; no live hardware query
   audio.map              firmware/source board metadata; does not map MMIO
   audio.preflight        opted-in runtime firmware/provider status

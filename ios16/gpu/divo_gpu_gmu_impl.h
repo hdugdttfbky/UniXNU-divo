@@ -355,4 +355,151 @@ int DivoGPU::gmuCommand(unsigned action)
     }
     return 1;
 }
+/* ---------------------------------------------------------------------------
+ * GPU power/clock domain bring-up borrowed from the Ace 5 (SM8650/giulia)
+ * reference driver: SCM GPU_ALWAYS_EN/TSENSE + GPUCC PLL1 operating point.
+ * We only observe GPUCC today; these routines add the two writes Ace 5 needed
+ * before its GMU would sample the HFI command queue. Register offsets are
+ * from OnePlus gpucc-pineapple.c (cmd_rcgr 0x9318/0x93ec, PLL1 at 0x1000) and
+ * GCC_PLL_ENA_VOTE at GCC 0x52000 (GCC window base 0x171000).
+ * --------------------------------------------------------------------------- */
+enum { GGU_GPUCC_BASE=0x03d90000, GGU_GPUCC_BYTES=0x9800,
+       GGU_GCC_BASE=0x0171000, GGU_GCC_BYTES=0x1000 };
+bool DivoGPU::gpuClkEnsureWindows()
+{
+    if(!gpuccMapped) {
+        if(!gpuccMemory)
+            gpuccMemory=IOMemoryDescriptor::withPhysicalAddress(GGU_GPUCC_BASE,GGU_GPUCC_BYTES,
+                kIODirectionInOut);
+        if(!gpuccMemory)return false;
+        if(!gpuccMap)gpuccMap=gpuccMemory->map(kIOMapInhibitCache);
+        if(!gpuccMap)return false;
+        gpuccMapped=true;
+    }
+    if(!gccMapped) {
+        if(!gccMemory)
+            gccMemory=IOMemoryDescriptor::withPhysicalAddress(GGU_GCC_BASE,GGU_GCC_BYTES,
+                kIODirectionInOut);
+        if(!gccMemory)return false;
+        if(!gccMap)gccMap=gccMemory->map(kIOMapInhibitCache);
+        if(!gccMap)return false;
+        gccMapped=true;
+    }
+    return true;
+}
+uint32_t DivoGPU::gpuccRead(uint32_t offset)
+{
+    if(!gpuClkEnsureWindows() || offset>GGU_GPUCC_BYTES-4)return 0xffffffffu;
+    return *(volatile uint32_t *)((uintptr_t)gpuccMap->getVirtualAddress()+offset);
+}
+bool DivoGPU::gpuccWrite(uint32_t offset,uint32_t value)
+{
+    if(!gpuClkEnsureWindows() || offset>GGU_GPUCC_BYTES-4)return false;
+    *(volatile uint32_t *)((uintptr_t)gpuccMap->getVirtualAddress()+offset)=value;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
+uint32_t DivoGPU::gccRead(uint32_t offset)
+{
+    if(!gpuClkEnsureWindows() || offset>GGU_GCC_BYTES-4)return 0xffffffffu;
+    return *(volatile uint32_t *)((uintptr_t)gccMap->getVirtualAddress()+offset);
+}
+bool DivoGPU::gccWrite(uint32_t offset,uint32_t value)
+{
+    if(!gpuClkEnsureWindows() || offset>GGU_GCC_BYTES-4)return false;
+    *(volatile uint32_t *)((uintptr_t)gccMap->getVirtualAddress()+offset)=value;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return true;
+}
+/* Poll a GPUCC register for (value & mask) == expected, 10us steps. */
+static bool gguPollClk(DivoGPU *self,uint32_t offset,uint32_t mask,uint32_t expected)
+{
+    for(unsigned n=0;n<2000;n++) {
+        if((self->gpuccRead(offset)&mask)==expected)return true;
+        IODelay(10);
+    }
+    return false;
+}
+/* Ace 5's a750_root(): program the RCG CFG register then pulse CMD.bit0. */
+static bool gguRootClk(DivoGPU *self,uint32_t cmd,uint32_t cfg)
+{
+    if(!self->gpuccWrite(cmd+4,cfg))return false;
+    if(!self->gpuccWrite(cmd,self->gpuccRead(cmd)|1u))return false;
+    return gguPollClk(self,cmd,1u,1u);
+}
+/* a750_fastclock_on(): 520 MHz Lucid OLE PLL1, GMU 260 MHz (div2), HUB 200 MHz. */
+bool DivoGPU::gpuClkPllOn()
+{
+    static const uint32_t pll_offsets[13]={0x1000,0x1004,0x1010,0x1014,0x1018,0x101c,
+        0x1020,0x1024,0x1028,0x102c,0x1030,0x1034,0x1038};
+    static const uint32_t config[11]={0x4444001b,0x1555,7,5,0x20485699,0x00182261,
+        0x82aa299c,0,3,0x9000,0x34};
+    uint32_t pll[13],vote,gmu_cfg,hub_cfg;
+    if(!gpuClkEnsureWindows())return false;
+    for(unsigned i=0;i<13;i++)pll[i]=gpuccRead(pll_offsets[i]);
+    vote=gccRead(0x52000);gmu_cfg=gpuccRead(0x931c);hub_cfg=gpuccRead(0x93f0);
+    if((pll[0]&5)||pll[1]||(pll[4]&(1u<<25))||gmu_cfg||hub_cfg) {
+        IOLog("DIVO GPU CLK: pll already owned; refused pll1=%#x cmd=%#x gmu_cfg=%#x hub_cfg=%#x\n",
+            pll[0],pll[1],gmu_cfg,hub_cfg);
+        return false;
+    }
+    for(unsigned i=0;i<13;i++)clkPllSaved[i]=pll[i];
+    clkVoteSaved=vote;clkGmuCfgSaved=gmu_cfg;clkHubCfgSaved=hub_cfg;
+    clkPllOwned=true;
+    for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],config[i-2]);
+    gpuccWrite(0x1000,(gpuccRead(0x1000)&~0x10u)|0x10u);   /* bit4 = 4 */
+    gpuccWrite(0x1004,1);
+    if(!gguPollClk(this,0x1000,0x80000000u,0x80000000u)) {
+        IOLog("DIVO GPU CLK: pll1 lock timeout reg=%#x\n",gpuccRead(0x1000));
+        return false;
+    }
+    gpuccWrite(0x1000,gpuccRead(0x1000)|1u);               /* bit0 = 1 */
+    gccWrite(0x52000,gccRead(0x52000)|(1u<<15));
+    if(!gguRootClk(this,0x93ec,0x505)) { IOLog("DIVO GPU CLK: hub root failed\n"); return false; }
+    if(!gguRootClk(this,0x9318,0x303)) { IOLog("DIVO GPU CLK: gmu root failed\n"); return false; }
+    IOLog("DIVO GPU CLK: pll1_locked=%#x gmu_cfg=%#x hub_cfg=%#x vote=%#x\n",
+        gpuccRead(0x1000),gpuccRead(0x931c),gpuccRead(0x93f0),gccRead(0x52000));
+    return true;
+}
+bool DivoGPU::gpuClkPllOff()
+{
+    static const uint32_t pll_offsets[13]={0x1000,0x1004,0x1010,0x1014,0x1018,0x101c,
+        0x1020,0x1024,0x1028,0x102c,0x1030,0x1034,0x1038};
+    if(!clkPllOwned)return true;
+    if(!gguRootClk(this,0x9318,clkGmuCfgSaved)) {
+        IOLog("DIVO GPU CLK: root restore failed; retain parent clocks\n");
+        return false;
+    }
+    gguRootClk(this,0x93ec,clkHubCfgSaved);
+    gpuccWrite(0x1000,gpuccRead(0x1000)&~1u);gpuccWrite(0x1004,0);
+    gpuccWrite(0x1000,gpuccRead(0x1000)&~0x10u);
+    for(unsigned i=2;i<13;i++)gpuccWrite(pll_offsets[i],clkPllSaved[i]);
+    gpuccWrite(0x1004,clkPllSaved[1]);gpuccWrite(0x1000,clkPllSaved[0]);
+    gccWrite(0x52000,(gccRead(0x52000)&~(1u<<15))|(clkVoteSaved&(1u<<15)));
+    clkPllOwned=false;
+    return true;
+}
+/* SCM 0x42002801 GPU_INIT_REGS with the Ace 5 request (ALWAYS_EN|TSENSE, no BCL). */
+int DivoGPU::gpuClkScmGpuInit()
+{
+    uint64_t answer=0;
+    static const uint64_t args[10]={9};
+    int code=platformCall(0x42002801,1,args,false);
+    answer=scmState.last_output.x[1];
+    IOLog("DIVO GPU CLK: scm gpu_init request=9 code=%d answer=%#llx\n",code,(unsigned long long)answer);
+    return code;
+}
+int DivoGPU::gpuClkCommand()
+{
+    IOLog("DIVO GPU CLK: windows gpucc=%u gcc=%u\n",gpuccMapped,gccMapped);
+    IOLog("DIVO GPU CLK: cx_gdscr=%#x cx_hw=%#x ahb=%#x smmu_clk=%#x gmu_clk=%#x\n",
+        gpuccRead(0x9108),gpuccRead(0x9168),gpuccRead(0x911c),gpuccRead(0x7000),gpuccRead(0x913c));
+    IOLog("DIVO GPU CLK: gmu_cmd=%#x gmu_cfg=%#x hub_cmd=%#x hub_cfg=%#x vote=%#x pll1=%#x\n",
+        gpuccRead(0x9318),gpuccRead(0x931c),gpuccRead(0x93ec),gpuccRead(0x93f0),
+        gccRead(0x52000),gpuccRead(0x1000));
+    int scm=gpuClkScmGpuInit();
+    bool pll=gpuClkPllOn();
+    IOLog("DIVO GPU CLK: scm_code=%d pll_on=%u\n",scm,pll);
+    return 0;
+}
 #endif

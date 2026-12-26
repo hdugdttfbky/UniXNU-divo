@@ -233,7 +233,21 @@ class DivoGPU : public IOService {
     IOMemoryMap *gmuMap;
     IOMemoryDescriptor *rsccMemory,*pdcMemory;
     IOMemoryMap *rsccMap,*pdcMap;
+    IOMemoryDescriptor *gpuccMemory;
+    IOMemoryMap *gpuccMap;
+    IOMemoryDescriptor *gccMemory;
+    IOMemoryMap *gccMap;
+    bool gpuccMapped,gccMapped,clkPllOwned;
+    uint32_t clkPllSaved[13],clkVoteSaved,clkGmuCfgSaved,clkHubCfgSaved;
     bool gmuAuxMapped;
+    bool gpuccWrite(uint32_t,uint32_t);
+    uint32_t gpuccRead(uint32_t);
+    bool gccWrite(uint32_t,uint32_t);
+    uint32_t gccRead(uint32_t);
+    bool gpuClkPllOn();
+    bool gpuClkPllOff();
+    bool gpuClkEnsureWindows();
+    int gpuClkScmGpuInit();
     bool gmuWindowMapped,gmuActive,gmuFaulted,smmuActive;
     unsigned gmuLoadCalls,gmuStartCalls,smmuAsid,smmuBank,smmuSlot;
     /* Resident GPU SMMU (0x03da0000/0x40000) contexts owned by this service:
@@ -281,6 +295,7 @@ class DivoGPU : public IOService {
     void gmuFwStateDump();
     int gmuHfiDoor();
     int gmuDoorCommand();
+    int gpuClkCommand();
     static int gmuHealthyFn(void *);
     struct ggp_report powerObservation;
     struct gpp_report firmwarePower;
@@ -340,6 +355,9 @@ bool DivoGPU::init(OSDictionary *dictionary)
     bzero(&gmuState,sizeof(gmuState));
     gmuMemory=NULL;gmuMap=NULL;
     rsccMemory=pdcMemory=NULL;rsccMap=pdcMap=NULL;gmuAuxMapped=false;
+    gpuccMemory=gccMemory=NULL;gpuccMap=gccMap=NULL;
+    gpuccMapped=gccMapped=clkPllOwned=false;
+    bzero(clkPllSaved,sizeof(clkPllSaved));clkVoteSaved=clkGmuCfgSaved=clkHubCfgSaved=0;
     gmuWindowMapped=gmuActive=gmuFaulted=smmuActive=false;
     gmuLoadCalls=gmuStartCalls=smmuAsid=smmuBank=smmuSlot=0;
     smmuMemory=NULL;smmuMap=NULL;smmuWindowMapped=smmuConfigured=false;
@@ -886,6 +904,7 @@ void DivoGPU::worker(void *cookie,wait_result_t)
         if(requests&GGT_GMU_START)self->gmuCommand(2);
         if(requests&GGT_GMU_STATUS)self->gmuCommand(0);
         if(requests&GGT_HFI_DOOR)self->gmuDoorCommand();
+        if(requests&GGT_CLK)self->gpuClkCommand();
         if(requests&GGT_STACK)self->stackPlan();
         if(requests&GGT_SHARE)self->shareCommand();
         if(requests&GGT_SMMU) {
@@ -941,6 +960,8 @@ void DivoGPU::releaseResources()
     OSSafeReleaseNULL(gmuMap); OSSafeReleaseNULL(gmuMemory);
     OSSafeReleaseNULL(rsccMap); OSSafeReleaseNULL(rsccMemory);
     OSSafeReleaseNULL(pdcMap); OSSafeReleaseNULL(pdcMemory);
+    OSSafeReleaseNULL(gpuccMap); OSSafeReleaseNULL(gpuccMemory);
+    OSSafeReleaseNULL(gccMap); OSSafeReleaseNULL(gccMemory);
     for (unsigned i=0;i<GG_FW_MAX_BLOCKS;++i) OSSafeReleaseNULL(allocations[i]);
     for(unsigned i=0;i<GGD_CHUNKS;i++)OSSafeReleaseNULL(devMemory[i]);
     /* manualMemoryPinned retains every resource before an ownership/PAS call.

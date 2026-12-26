@@ -119,6 +119,7 @@ public:
     void smmuBankFaultProbe(){}
     void gmuFwStateDump(){}
     int gmuDoorCommand(){return 1;} /* IOKit + GMU window absent */
+    int gpuClkCommand(){return 1;} /* IOKit + GPUCC window absent */
     void hfiCommand(unsigned){}
     void devCommand(const uint32_t *args) {
         assert(args[1]==22);
