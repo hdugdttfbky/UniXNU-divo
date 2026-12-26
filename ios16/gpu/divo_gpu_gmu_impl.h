@@ -188,6 +188,14 @@ int DivoGPU::gmuConfigureFn(void *cookie)
     struct gg_gmu_ops ops;
     struct ggb_config config;
     if(!self)return GGM_ARGUMENT;
+    /* Vendor gen7_gmu_register_config(): clear a GBIF halt possibly left by
+     * the reset sequence (kgsl_regwrite(device, GEN7_GBIF_HALT, 0)). A halted
+     * GBIF blocks the GMU's AXI/DDR traffic (HFI table reads) even though the
+     * CM3 itself boots from TCM and reports FW ready. GEN7_GBIF_HALT is in the
+     * GPU register namespace (0x3c45), not the GMU window, so it goes through
+     * platformWrite. */
+    platformWrite(0x3d0f114u,0);
+    __asm__ volatile("dsb sy" ::: "memory");
     ops=self->gmuOps();config=self->gmuConfigValues();
     return ggb_configure(&ops,&self->gmuState,&config);
 }
