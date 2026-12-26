@@ -215,7 +215,7 @@ int DivoGPU::gmuPdcRscFn(void *cookie)
     DivoGPU *self=(DivoGPU *)cookie;
     int e;
     if(!self)return GGM_ARGUMENT;
-    e=gmuLoadPdcRsc();
+    e=self->gmuLoadPdcRsc();
     IOLog("DIVO GPU GMU: pdc_rsc stage=pre-hfi result=%d\n",e);
     return e?GGM_PREREQUISITE:GGM_OK;
 }
@@ -227,7 +227,7 @@ int DivoGPU::gmuHealthyFn(void *cookie)
 struct gg_gmu_ops DivoGPU::gmuOps()
 {
     struct gg_gmu_ops ops={this,gmuReadWord,gmuWriteWord,gmuBarrierFn,gmuWaitFn,
-        gmuPreconditions,gmuRamMatches,gmuConfigureFn,gmuHfiFn,gmuHealthyFn,
+        gmuPreconditions,gmuRamMatches,gmuConfigureFn,gmuHfiFn,NULL,gmuHealthyFn,
         divo_gpu_log_event};
     ops.pdc_rsc=gmuPdcRscFn;
     return ops;
