@@ -807,6 +807,16 @@ void DivoGPU::hfiCommand(unsigned requests)
         }
         IOLog("DIVO GPU HFI: query code=%d header=%#x property=125 doorbell_pending=%u\n",e,msg[0],!e);
         if(!e) IOLog("DIVO GPU HFI: dbg set=%#x clr=%#x info=%#x mask=%#x set2=%#x clr2=%#x info2=%#x mask2=%#x\n",d[0],d[1],d[2],d[3],d[4],d[5],d[6],d[7]);
+        /* 0x1f996: GMU-side interrupt info. Non-zero means the GMU raised an
+         * interrupt (bit0 = reply queue non-empty); if it stays 0 the GMU
+         * never sampled the CMDQ write index after our doorbell. */
+        if(!e) {
+            uint32_t info=0xffffffffu, ctrl=0xffffffffu;
+            gmuReadWord(this,0x1f996,&info);
+            gmuReadWord(this,0x1f980,&ctrl);
+            IOLog("DIVO GPU HFI: intr_info=%#x hfi_ctrl=%#x\n",info,ctrl);
+        }
+        if(!e) IOLog("DIVO GPU HFI: intr_info_done=1\n");
     }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;
