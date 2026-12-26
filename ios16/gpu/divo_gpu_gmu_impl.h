@@ -364,7 +364,7 @@ int DivoGPU::gmuCommand(unsigned action)
  * GCC_PLL_ENA_VOTE at GCC 0x52000 (GCC window base 0x171000).
  * --------------------------------------------------------------------------- */
 enum { GGU_GPUCC_BASE=0x03d90000, GGU_GPUCC_BYTES=0x9800,
-       GGU_GCC_BASE=0x0171000, GGU_GCC_BYTES=0x1000 };
+       GGU_GCC_BASE=0x0100000, GGU_GCC_BYTES=0xc0000 };
 bool DivoGPU::gpuClkEnsureWindows()
 {
     if(!gpuccMapped) {
