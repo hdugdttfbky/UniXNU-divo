@@ -625,7 +625,7 @@ int DivoGPU::readRegister(void *cookie,unsigned window,uint32_t offset,uint32_t 
         }
     }
     *value=*(volatile uint32_t *)(self->registerMaps[window]->getVirtualAddress()+offset);
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return 0;
 }
 
@@ -847,7 +847,7 @@ void DivoGPU::hfiCommand(unsigned requests)
         uint32_t d[8]={0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu};
         if(!e) {
             platformWrite(0x3d7e650,1);
-            __asm__ volatile("dsb sy" ::: "memory");
+            __asm__ volatile("dsb ish" ::: "memory");
             for(unsigned i=0;i<8;++i){uint32_t v=0xffffffffu;if(gmuReadWord(this,0x1f994+i,&v))v=0xffffffffu;d[i]=v;}
         }
         IOLog("DIVO GPU HFI: query code=%d header=%#x property=125 doorbell_pending=%u\n",e,msg[0],!e);

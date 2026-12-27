@@ -110,16 +110,16 @@ void DivoGPU::devCommand(const uint32_t *v)
     }
     case 2:
         if(!b || b>32 || (a&3) || !ggd_bounds(a,b*4)){code=4;break;}
-        __asm__ volatile("dsb sy" ::: "memory");
+        __asm__ volatile("dsb ish" ::: "memory");
         for(unsigned i=0;i<b;i++)IOLog("DIVO GPU DEV: word=%u value=%#x\n",i,*(volatile uint32_t *)devPointer(a+i*4));
         break;
     case 3:
         if((a&3)||!gpuDevWritable(&devPool,devUcode,devMappingsManaged,a,4)){code=4;break;}
-        *(volatile uint32_t *)devPointer(a)=b;__asm__ volatile("dsb sy" ::: "memory");break;
+        *(volatile uint32_t *)devPointer(a)=b;__asm__ volatile("dsb ish" ::: "memory");break;
     case 4:
         if(!gpuDevWritable(&devPool,devUcode,devMappingsManaged,a,b)){code=4;break;}
         while(b) {uint32_t n=GGD_CHUNK-a%GGD_CHUNK;if(n>b)n=b;bzero(devPointer(a),n);a+=n;b-=n;}
-        __asm__ volatile("dsb sy" ::: "memory");break;
+        __asm__ volatile("dsb ish" ::: "memory");break;
     case 5:
         if(a>=255){code=4;break;}devPacket[a]=b;devWritten[a]=true;break;
     case 6: {
@@ -157,7 +157,7 @@ void DivoGPU::devCommand(const uint32_t *v)
         }
         size_t left=pack.asset[a].size,offset=0;
         while(left){size_t n=GGD_CHUNK-b%GGD_CHUNK;if(n>left)n=left;memcpy(devPointer(b),pack.asset[a].data+offset,n);b+=n;offset+=n;left-=n;}
-        __asm__ volatile("dsb sy" ::: "memory");
+        __asm__ volatile("dsb ish" ::: "memory");
         if(ucode) {
             devUcode[owner]=true;
             if(devMappingsManaged) {

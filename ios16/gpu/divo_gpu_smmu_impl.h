@@ -59,7 +59,7 @@ int DivoGPU::smmuWrite64(void *cookie,size_t at,uint64_t value)
 int DivoGPU::smmuBarrierFn(void *cookie)
 {
     (void)cookie;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return 0;
 }
 /* The lease is only granted for this service's two owned tuples while the
@@ -123,7 +123,7 @@ int DivoGPU::smmuPublishTablesFn(void *cookie,const ArmSmmu4KConfig *c,const Arm
         bytes=(size_t)self->tableMemory->getLength();
     } else return 1;
     if(!divo_gpu_cache_publish(words,bytes))return 1;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return 0;
 }
 int DivoGPU::smmuReleaseLeaseFn(void *cookie)
