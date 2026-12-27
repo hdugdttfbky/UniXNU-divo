@@ -650,6 +650,15 @@ static const uint32_t gguGxPreempt[] = {
 };
 enum { GGU_CP_RING_BYTES=0x8000u };
 #define GGD_IOVA(off) (0x61000000u+(uint32_t)(off))
+/* Cache maintenance for DMA-shared pages: clean+invalidate by VA per line,
+ * then dsb sy. Without this the CPU may read stale zeros or publish stale
+ * lines to the GPU (Ace 5's a750_flush does the same). */
+static void gguFlush(void *p, size_t n)
+{
+    uintptr_t q=(uintptr_t)p&~63u;
+    for(;q<(uintptr_t)p+n;q+=64u) __asm__ volatile("dc civac, %0"::"r"(q):"memory");
+    __asm__ volatile("dsb sy":::"memory");
+}
 static unsigned gguCpFence(uint32_t *ring, unsigned at, uint32_t memptrs_iova,
     uint32_t fence)
 {
@@ -671,7 +680,7 @@ static unsigned gguCpMemWrite(uint32_t *ring, unsigned at, uint32_t dst, uint32_
 bool DivoGPU::gguCpWaitFence(volatile uint32_t *mp, unsigned wptr, uint32_t fence)
 {
     for(unsigned i=0;i<2000;i++) {
-        __asm__ volatile("dsb sy" ::: "memory");
+        gguFlush((void *)mp,64u);
         uint32_t rptr=gguGxRead(0x806u);
         if(mp[1]==fence && rptr==wptr)return true;
         IODelay(100);
@@ -765,7 +774,7 @@ int DivoGPU::gpuHfiCp()
       for(unsigned i=0;i<sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]);++i) {
         list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(gguGxPreempt[i]);
       } }
-    __asm__ volatile("dsb sy" ::: "memory");
+    gguFlush(list,0x1000u);
     /* --- 4b. Load SQE ucode to the CPU (cacheable) dev region -------------
      * The CP executes SQE instructions fetched from CP_SQE_INSTR_BASE_LO
      * (0x61000000). Ace 5 loads gen70900_sqe.fw there (minus its 4-byte
@@ -820,7 +829,7 @@ int DivoGPU::gpuHfiCp()
           0x94bu,3u,0x20000000u,2u,list_iova,0u,1u<<31};
       for(unsigned i=0;i<sizeof(init)/sizeof(init[0]);i++)ring[i]=init[i];
       unsigned wptr=gguCpFence(ring,sizeof(init)/sizeof(init[0]),mem_iova,1u);
-      __asm__ volatile("dsb sy" ::: "memory");
+      gguFlush(ring,GGU_CP_RING_BYTES);
       IOLog("DIVO GPU HFI: cp ring prepared dwords=%u\n",wptr);
       gguGxWrite(0x808u,1u);   /* release SQE halt */
       gguGxWrite(0x807u,wptr); /* publish */
@@ -832,10 +841,10 @@ int DivoGPU::gpuHfiCp()
       if(!at)return 8;
       unsigned wptr2=gguCpFence(ring,at,mem_iova,2u);
       if(!wptr2)return 8;
-      __asm__ volatile("dsb sy" ::: "memory");
+      gguFlush(ring,GGU_CP_RING_BYTES);
       gguGxWrite(0x807u,wptr2);
       bool f2=gguCpWaitFence(mp,wptr2,2u);
-      __asm__ volatile("dsb sy" ::: "memory");
+      gguFlush((void *)sc,0x200u);
       uint32_t got=*(volatile uint32_t *)((uint8_t *)sc+0x100);
       bool idle=gguCpIdle();
       IOLog("DIVO GPU HFI: cp fence2 done=%d mp1=%u scratch_dma=%#x expected=%#x idle=%d rbbm=%#x\n",
