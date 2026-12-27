@@ -109,6 +109,7 @@ public:
     uint8_t *devPointer(uint32_t);void devAllocation(unsigned);void devCommand(const uint32_t *);
     int devDiag(uint32_t,uint32_t,uint32_t,uint32_t){return 1;}
     int platformCommand(unsigned){return 6;}
+    uint32_t platformRead(uint64_t){return 0;}
     int secureAllocate(uint32_t,uint32_t,uint32_t,uint32_t){return 6;}
     int memstoreAllocate(uint32_t,uint32_t,uint32_t,uint32_t){return 6;}
     int memstoreRead(uint32_t){return 6;}
