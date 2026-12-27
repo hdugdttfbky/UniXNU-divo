@@ -120,6 +120,7 @@ public:
     void platformWrite(uint64_t,uint32_t){} /* no live GMU window in this fixture */
     int platformSnapshot(unsigned){return 6;}
     int mapDevAllocation(unsigned,bool=false){return 6;}
+    int mapDevAllocations(const unsigned *,unsigned){return 6;}
     uint32_t gguGxRead(uint32_t){return 0;}
     bool gguGxWrite(uint32_t,uint32_t){return false;}
     bool gguGxPoll(uint32_t,uint32_t,uint32_t,unsigned){return false;}

@@ -53,6 +53,7 @@ struct DivoGPU {
     uint8_t *devPointer(uint32_t);
     struct ggd_pool devPool;
     int mapDevAllocation(unsigned, bool clearOnly=false);
+    int mapDevAllocations(const unsigned *, unsigned);
     struct gpp_report firmwarePower;
     struct gg_gmu_state gmuState;
     struct gg_gmu_state dummyState;

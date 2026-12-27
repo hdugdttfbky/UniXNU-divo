@@ -143,6 +143,7 @@ class DivoGPU : public IOService {
     bool devUcode[GGD_MAX];
     int configureDevMappings();
     int mapDevAllocation(unsigned,bool clearOnly=false);
+    int mapDevAllocations(const unsigned *,unsigned);
     int syncDevMappings();
     int auditDevMappings();
     int syncSecureMappings();

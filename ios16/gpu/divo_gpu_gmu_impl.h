@@ -756,10 +756,16 @@ int DivoGPU::gpuHfiCp()
             return 3;
         }
     }
-    for(unsigned i=0;i<4;i++) {
-        IOLog("DIVO GPU HFI: cp step3 map %u idx=%u\n",i,idxs[i]);
-        int code=mapDevAllocation(idxs[i]);
-        if(code){IOLog("DIVO GPU HFI: cp map %u failed code=%d\n",i,code);return 3;}
+    /* Batch-map the four fresh allocations with two syncs instead of four
+     * mapDevAllocation() calls (3 syncs each). Every sync republishes the
+     * whole page-table pool through dc cvac; four blocks used to issue 12
+     * syncs and the device wedged during the 4th block's cache publish.
+     * The batch helper lives in divo_gpu_mapping_impl.h where the mapping
+     * tables are visible; it clears all four, syncs once, applies all four,
+     * then syncs once more. */
+    {
+        int code=mapDevAllocations(idxs,4u);
+        if(code){IOLog("DIVO GPU HFI: cp batch map failed code=%d\n",code);return 3;}
     }
     IOLog("DIVO GPU HFI: cp step3 mapped\n");
     uint32_t ring_off=devPool.allocations[ring_i].offset, mem_off=devPool.allocations[mem_i].offset;

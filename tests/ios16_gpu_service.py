@@ -142,6 +142,7 @@ public:
     bool devMappingsManaged=true;
     bool gmuFaulted=false;
     int mapDevAllocation(unsigned){return 8;}
+    int mapDevAllocations(const unsigned *,unsigned){return 8;}
     uint8_t *devPointer(uint32_t){return nullptr;}
     void hfiAllocInit();
     int hfiPumpOnce(unsigned);

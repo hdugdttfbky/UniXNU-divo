@@ -212,6 +212,61 @@ int DivoGPU::configureDevMappings()
     return 0;
 }
 
+/* Batch form of mapDevAllocation(): validates every index first, publishes one
+ * invalidation for the whole set (up to two syncs total instead of 3 per
+ * block). Used by stage 17 because the per-block path issued 12 full-pool
+ * cache publications in a row and the device wedged during the 4th block's
+ * syncDevMappings(). The order is the same break-before-make sequence:
+ * CHECK, CLEAR+sync, APPLY+sync. */
+int DivoGPU::mapDevAllocations(const unsigned *indexes,unsigned count)
+{
+    if(!devMappingsManaged || platformPoisoned || !ggd_pool_valid(&devPool) ||
+       !indexes || !count || count>4u) {
+        IOLog("DIVO GPU MAPPING: batch refused managed=%u poisoned=%u valid=%u count=%u\n",
+            devMappingsManaged,platformPoisoned,ggd_pool_valid(&devPool),count);
+        return 8;
+    }
+    struct ggm_tables gpu,gmu;struct ggm_owned owned;
+    int t1=gpuMappingTable(gpuTableMemory,gpuRoot,&gpu),t2=gpuMappingTable(tableMemory,gmuRoot,&gmu);
+    int o1=gpuMappingOwned(devMemory,&owned);
+    int c1=t1&&t2&&o1;
+    for(unsigned i=0;i<count&&c1;i++) {
+        if(indexes[i]>=devPool.count ||
+           !ggm_allocation(&gpu,&gmu,&owned,&devPool.allocations[indexes[i]],
+               devUcode[indexes[i]],GGM_CHECK))c1=0;
+    }
+    if(!t1||!t2||!o1||!c1) {
+        IOLog("DIVO GPU MAPPING: batch precheck failed gpu_tbl=%d gmu_tbl=%d owned=%d ggm_check=%d\n",
+            t1,t2,o1,c1);
+        return 8;
+    }
+    if(syncDevMappings()) {IOLog("DIVO GPU MAPPING: batch precheck sync failed\n");return 8;}
+    for(unsigned i=0;i<count;i++) {
+        if(!ggm_allocation(&gpu,&gmu,&owned,&devPool.allocations[indexes[i]],
+               devUcode[indexes[i]],GGM_CLEAR)) {
+            IOLog("DIVO GPU MAPPING: batch clear edit failed i=%u idx=%u\n",i,indexes[i]);
+            platformPoisoned=true;return 8;
+        }
+    }
+    if(syncDevMappings()) {IOLog("DIVO GPU MAPPING: batch clear sync failed\n");platformPoisoned=true;return 8;}
+    for(unsigned i=0;i<count;i++) {
+        if(!ggm_allocation(&gpu,&gmu,&owned,&devPool.allocations[indexes[i]],
+               devUcode[indexes[i]],GGM_APPLY)) {
+            IOLog("DIVO GPU MAPPING: batch apply edit failed i=%u idx=%u\n",i,indexes[i]);
+            platformPoisoned=true;return 8;
+        }
+    }
+    if(syncDevMappings()) {IOLog("DIVO GPU MAPPING: batch apply sync failed\n");platformPoisoned=true;return 8;}
+    for(unsigned i=0;i<count;i++) {
+        const struct ggd_allocation &a=devPool.allocations[indexes[i]];
+        IOLog("DIVO GPU MAPPING: allocation=%u offset=%#x bytes=%#x flags=%#x ucode=%u gpu_attrs=%#llx gmu_attrs=%#llx synced=1\n",
+            indexes[i],a.offset,a.bytes,a.flags,devUcode[indexes[i]],
+            (unsigned long long)ggm_attributes(a.flags,0,devUcode[indexes[i]]),
+            (unsigned long long)ggm_attributes(a.flags,1,devUcode[indexes[i]]));
+    }
+    return 0;
+}
+
 int DivoGPU::mapDevAllocation(unsigned index,bool clearOnly)
 {
     if(!devMappingsManaged || platformPoisoned || !ggd_pool_valid(&devPool) || index>=devPool.count) {

@@ -103,7 +103,7 @@ public:
         for(auto *p:devMemory)if(p)p->release();if(gpuTableMemory)gpuTableMemory->release();if(memstoreMemory)memstoreMemory->release();}
     bool prepareDevMemory(ArmSmmu4KRange *,size_t *);
     bool prepareMemory(const gg_pack *);
-    int configureDevMappings();int mapDevAllocation(unsigned,bool=false);int syncDevMappings();int auditDevMappings();
+    int configureDevMappings();int mapDevAllocation(unsigned,bool=false);int mapDevAllocations(const unsigned *,unsigned);int syncDevMappings();int auditDevMappings();
     void setProperty(const char *,unsigned long long,unsigned){}
     void setProperty(const char *,const char *){}
     bool platformPower(){return powerAvailable;}
