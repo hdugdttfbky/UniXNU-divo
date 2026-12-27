@@ -35,7 +35,7 @@ static inline unsigned gg_terminal_command(const char *command)
         gg_terminal_equal(command,"gpu.hfi.door")?GGT_HFI_DOOR:
         gg_terminal_equal(command,"gpu.hfi.tables")?GGT_HFI_TABLES:
         gg_terminal_equal(command,"gpu.hfi.core")?GGT_HFI_CORE:
-        gg_terminal_equal(command,"gpu.hfi.start")?GGT_HFI_START:
+        gg_terminal_equal(command,"gpu.hfi.startcmd")?GGT_HFI_START:
         gg_terminal_equal(command,"gpu.clk")?GGT_CLK:
         gg_terminal_equal(command,"gpu.stack")?GGT_STACK:
         gg_terminal_equal(command,"gpu.share")?GGT_SHARE:
