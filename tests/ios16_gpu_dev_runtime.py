@@ -142,6 +142,11 @@ public:
     int configureDevMappings();int mapDevAllocation(unsigned,bool clearOnly=false);
     int syncDevMappings();int auditDevMappings();
     uint8_t *devPointer(uint32_t);void devAllocation(unsigned);void devCommand(const uint32_t *);
+    int devDiag(uint32_t,uint32_t,uint32_t,uint32_t){return 1;}
+    bool gmuFaulted=false,smmuActive=false,gmuActive=false;
+    int gmuReadWord(void *,uint32_t,uint32_t *v){if(v)*v=0;return 1;}
+    uint32_t gguGxRead(uint32_t){return 0;}
+    bool gguGxWrite(uint32_t,uint32_t){return true;}
     void setProperty(const char *,unsigned long long,unsigned){}
     void setProperty(const char *,const char *){}
     bool platformPower(){return true;}
