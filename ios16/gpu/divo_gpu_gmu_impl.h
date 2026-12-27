@@ -553,4 +553,254 @@ int DivoGPU::gpuClkCommand()
     IOLog("DIVO GPU CLK: scm_code=%d pll_on=%u\n",scm,pll);
     return 0;
 }
+
+/* ============================================================================
+ * HFI stage 17: Gen7_9_1 command processor bring-up. Method borrowed from
+ * Ace 5's a750_gx_start / a750_direct_start; this is our own implementation
+ * over the dev pool, the HFI queue wrappers and a local PM4 encoder.
+ * ==========================================================================*/
+static inline uint32_t gguPm4(unsigned opcode, unsigned count)
+{
+    return 0x70000000u|count|((1u^__builtin_parity(count))<<15)|
+        (opcode<<16)|((1u^__builtin_parity(opcode))<<23);
+}
+/* GX registers live at 0x3d00000 + reg*4 (platform window 0, 0x40000 bytes).
+ * GMU / GPU-CX registers (reg >= 0x1a000) live in the GMU window. */
+static uint32_t gguGxRead(DivoGPU *self, uint32_t reg)
+{
+    if(reg>=0x1a000u) {
+        uint32_t v=0xffffffffu;
+        if(DivoGPU::gmuReadWord(self,reg,&v))return 0xffffffffu;
+        return v;
+    }
+    return self->platformRead(0x3d00000ull+(uint64_t)reg*4u);
+}
+static bool gguGxWrite(DivoGPU *self, uint32_t reg, uint32_t value)
+{
+    if(reg>=0x1a000u) {
+        if(DivoGPU::gmuWriteWord(self,reg,value))return false;
+        __asm__ volatile("dsb sy" ::: "memory");
+        return true;
+    }
+    self->platformWrite(0x3d00000ull+(uint64_t)reg*4u,value);
+    return true;
+}
+static bool gguGxPoll(DivoGPU *self, uint32_t reg, uint32_t mask, uint32_t expected,
+    unsigned tries)
+{
+    for(unsigned i=0;i<tries;++i) {
+        if((gguGxRead(self,reg)&mask)==expected)return true;
+        IODelay(100);
+    }
+    return false;
+}
+struct ggu_gx_pair { uint32_t reg, value; };
+static const struct ggu_gx_pair gguGxPairs[] = {
+    {0x3c03,0x71620u},{0x3c04,0x71620u},{0x3c05,0x71620u},{0x3c06,0x71620u},
+    {0x00011,0x2120212u},{0x00e3a,0x10240e0u},{0x0050b,0xffffffffu},
+    {0x00e09,0xfffff000u},{0x00e0a,0x1ffffu},
+    {0x00e07,0xfffff000u},{0x00e08,0x1ffffu},
+    {0x00e17,0x800000u},{0x00e3c,0x6690eu},
+    {0x00e0b,0x1000000u},{0x00e0c,0x0u},
+    {0x00e0d,0x12fffffu},{0x00e0e,0x0u},
+    {0x0098d,1u},{0x00500,1u},
+    {0x1f842,4u},
+    {0x08e08,0x816u},{0x0b604,6u},
+    {0x0b609,0x3fe05ff4u},{0x0b60a,0x3fa0ebeeu},
+    {0x0b60b,0x3f5193edu},{0x0b60c,0x3f0243f0u},
+    {0x0ae02,0x26u},{0x08602,0x60u},
+    {0x00534,1u},
+    {0x00e01,0x600000u},{0x0001f,0x40cfffffu},
+    {0x00e19,0x81u},{0x0b602,0xc0700u},
+    {0x23b0e,0xff000000u},
+    {0x1f841,0x20u},{0x1f840,1u},
+    {0x0084f,0xbu},{0x00844,0x6fu},
+    {0x00ad0,0xfu},{0x00b31,0xfu},{0x00b78,1u},
+    {0x0f803,0u},{0x0f800,0xf0000000u},
+    {0x0f801,0u},{0x0f802,0xfffff000u},
+    {0x23b09,0x20202u},{0x23b0a,0x10111u},{0x23b0b,0x5555u},
+};
+static const uint32_t gguGxProtected[48][3] = {
+    {0x00000,0x004ff,0},{0x0050b,0x00563,0},{0x00584,0x006c1,0},{0x00706,0x00706,0},
+    {0x00720,0x0073f,0},{0x00760,0x007ff,0},{0x00800,0x00882,1},{0x008a0,0x008a8,1},
+    {0x008ab,0x00a40,0},{0x00900,0x0094d,1},{0x0098d,0x00a3f,1},{0x00a41,0x00bff,1},
+    {0x00df0,0x00df1,1},{0x00e01,0x00e01,1},{0x00e07,0x00e0f,1},{0x02840,0x03cc3,1},
+    {0x03cc4,0x05cc3,0},{0x08630,0x087ff,1},{0x08e00,0x08e00,1},{0x08e08,0x08e08,1},
+    {0x08e50,0x08e6f,1},{0x08e79,0x09100,1},{0x09624,0x097ff,1},{0x09b0b,0x09dff,0},
+    {0x09e1a,0x09e1b,1},{0x09e40,0x09e40,1},{0x09e64,0x09e64,1},{0x09e70,0x09e71,1},
+    {0x09e78,0x09fff,1},{0x0a630,0x0a7ff,1},{0x0ae02,0x0ae02,1},{0x0ae50,0x0ae5f,1},
+    {0x0ae66,0x0ae69,1},{0x0ae6f,0x0ae72,1},{0x0b602,0x0b607,1},{0x0ec00,0x0fbff,1},
+    {0x0fc00,0x11bff,0},{0x18400,0x1857f,0},{0x18580,0x1a57f,1},{0x1a580,0x1c57f,1},
+    {0x1c580,0x1e57f,1},{0x1f400,0x1f843,1},{0x1f844,0x1f8b7,0},{0x1f87f,0x1f8a2,1},
+    {0x1f8b8,0x218b7,1},{0x27800,0x2787f,1},{0x27880,0x27c01,0},{0x27c02,0x27c02,1},
+};
+static const uint32_t gguGxIfpc[] = {
+    0x0b604,0x0ae02,0x00843,0x0084f,0x00b09,
+    0x00850,0x00851,0x00852,0x00853,0x00854,0x00855,0x00856,0x00857,
+    0x00858,0x00859,0x0085a,0x0085b,0x0085c,0x0085d,0x0085e,0x0085f,
+    0x00860,0x00861,0x00862,0x00863,0x00864,0x00865,0x00866,0x00867,
+    0x00868,0x00869,0x0086a,0x0086b,0x0086c,0x0086d,0x0086e,0x0086f,
+    0x00870,0x00871,0x00872,0x00873,0x00874,0x00875,0x00876,0x00877,
+    0x00878,0x00879,0x0087a,0x0087b,0x0087c,0x0087d,0x0087e,0x0087f,
+    0x0098d,0x0b609,0x0b60a,0x0b60b,0x0b60c,
+};
+static const uint32_t gguGxPreempt[] = {
+    0x00e09,0x00e0a,0x00e07,0x00e08,0x00e0b,0x00e0c,0x00e0d,0x00e0e,
+    0x00e17,0x00e01,0x08e08,0x08e28,0x08602,0x08e50,0x00e3a,0x00e19,0x0b602,
+};
+enum { GGU_CP_RING_BYTES=0x8000u };
+#define GGD_IOVA(off) (0x61000000u+(uint32_t)(off))
+static unsigned gguCpFence(uint32_t *ring, unsigned at, uint32_t memptrs_iova,
+    uint32_t fence)
+{
+    if(at+5u>GGU_CP_RING_BYTES/4u)return 0;
+    ring[at++]=gguPm4(0x46,4);
+    ring[at++]=0x31u|(1u<<27);
+    ring[at++]=memptrs_iova+4u;
+    ring[at++]=0;
+    ring[at++]=fence;
+    return at;
+}
+static unsigned gguCpMemWrite(uint32_t *ring, unsigned at, uint32_t dst, uint32_t value)
+{
+    if(at+4u>GGU_CP_RING_BYTES/4u)return 0;
+    ring[at++]=gguPm4(0x3d,3);
+    ring[at++]=dst;ring[at++]=0;ring[at++]=value;
+    return at;
+}
+static bool gguCpWaitFence(DivoGPU *self, volatile uint32_t *mp, unsigned wptr, uint32_t fence)
+{
+    for(unsigned i=0;i<2000;i++) {
+        __asm__ volatile("dsb sy" ::: "memory");
+        uint32_t rptr=gguGxRead(self,0x806u);
+        if(mp[1]==fence && rptr==wptr)return true;
+        if(gguGxRead(self,0x821u) || gguGxRead(self,0x823u)) {
+            IOLog("DIVO GPU HFI: cp wait fault hw_fault=%#x int_status=%#x\n",
+                gguGxRead(self,0x821u),gguGxRead(self,0x823u));
+            return false;
+        }
+        IODelay(100);
+    }
+    return false;
+}
+static bool gguCpIdle(DivoGPU *self)
+{
+    for(unsigned i=0;i<2000;i++) {
+        if(!(gguGxRead(self,0x210u)&(1u<<23)))return true;
+        IODelay(100);
+    }
+    return false;
+}
+int DivoGPU::gpuHfiCp()
+{
+    if(!manualMemoryPinned || !gmuActive || !smmuActive || !devMappingsManaged ||
+       platformPoisoned || !platformPrepared) {
+        IOLog("DIVO GPU HFI: cp rejected reason=not-ready pin=%u gmu=%u smmu=%u managed=%u poisoned=%u prepared=%u\n",
+            manualMemoryPinned,gmuActive,smmuActive,devMappingsManaged,platformPoisoned,platformPrepared);
+        return 1;
+    }
+    /* --- 1. GX register configuration -------------------------------------- */
+    for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)
+        gguGxWrite(this,gguGxPairs[i].reg,gguGxPairs[i].value);
+    { uint32_t v=gguGxRead(this,0x8e28u); gguGxWrite(this,0x8e28u,v|(1u<<19)); }
+    { uint32_t v=gguGxRead(this,0x3c00u); gguGxWrite(this,0x3c00u,(v&~(7u<<29))|(1u<<29)); }
+    for(unsigned i=0;i<48u;i++) {
+        const uint32_t *pr=gguGxProtected[i];
+        gguGxWrite(this,0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
+    }
+    /* --- 2. Clock-gating controller global sequence ------------------------ */
+    gguGxWrite(this,0x000adu,1u);
+    gguGxWrite(this,0x0011eu,1u);
+    gguGxWrite(this,0x0011fu,1u);
+    bool p2s=gguGxPoll(this,0x00122u,1u,1u,100);
+    gguGxWrite(this,0x000adu,0u);
+    IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
+    if(!p2s)return 2;
+    /* --- 3. Allocate ring/memptrs/scratch/list from the dev pool ----------- */
+    unsigned ring_i=ggd_alloc(&devPool,GGU_CP_RING_BYTES,4096,0x33f,0);
+    unsigned mem_i=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
+    unsigned scratch_i=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
+    unsigned list_i=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
+    if((int)ring_i<0 || (int)mem_i<0 || (int)scratch_i<0 || (int)list_i<0) {
+        IOLog("DIVO GPU HFI: cp alloc failed ring=%d mem=%d scratch=%d list=%d\n",
+            (int)ring_i,(int)mem_i,(int)scratch_i,(int)list_i);
+        return 3;
+    }
+    unsigned idxs[4]={ring_i,mem_i,scratch_i,list_i};
+    for(unsigned i=0;i<4;i++) {
+        int code=mapDevAllocation(idxs[i]);
+        if(code){IOLog("DIVO GPU HFI: cp map %u failed code=%d\n",i,code);return 3;}
+    }
+    uint32_t ring_off=devPool.allocations[ring_i].offset, mem_off=devPool.allocations[mem_i].offset;
+    uint32_t scratch_off=devPool.allocations[scratch_i].offset, list_off=devPool.allocations[list_i].offset;
+    uint32_t ring_iova=GGD_IOVA(ring_off), mem_iova=GGD_IOVA(mem_off);
+    uint32_t scratch_iova=GGD_IOVA(scratch_off), list_iova=GGD_IOVA(list_off);
+    IOLog("DIVO GPU HFI: cp alloc ring=%#x[%u] mem=%#x[%u] scratch=%#x[%u] list=%#x[%u]\n",
+        ring_iova,ring_i,mem_iova,mem_i,scratch_iova,scratch_i,list_iova,list_i);
+    uint32_t *list=(uint32_t *)devPointer(list_off);
+    uint32_t *ring=(uint32_t *)devPointer(ring_off);
+    volatile uint32_t *mp=(volatile uint32_t *)devPointer(mem_off);
+    volatile uint32_t *sc=(volatile uint32_t *)devPointer(scratch_off);
+    if(!list || !ring || !mp || !sc)return 4;
+    /* --- 4. IFPC / preemption register list page --------------------------- */
+    bzero(list,0x1000u);
+    list[3]=(uint32_t)(sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]))|
+        ((uint32_t)(sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]))<<8);
+    { unsigned at=4;
+      for(unsigned i=0;i<sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]);++i) {
+        list[at++]=gguGxIfpc[i];list[at++]=gguGxRead(this,gguGxIfpc[i]);
+      }
+      for(unsigned i=0;i<sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]);++i) {
+        list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(this,gguGxPreempt[i]);
+      } }
+    __asm__ volatile("dsb sy" ::: "memory");
+    /* --- 5. SQE instruction base and CP ring register block ---------------- */
+    gguGxWrite(this,0x830u,0x61000000u); gguGxWrite(this,0x831u,0u);
+    { const uint32_t regs[7][2]={{0x800u,ring_iova},{0x801u,0},{0x802u,0x20cu},
+        {0x804u,mem_iova},{0x805u,0},{0xa98u,mem_iova+8u},{0xa99u,0}};
+      for(unsigned i=0;i<7;i++) {
+        gguGxWrite(this,regs[i][0],regs[i][1]);
+        uint32_t back=gguGxRead(this,regs[i][0]);
+        if(back!=regs[i][1]) {
+            IOLog("DIVO GPU HFI: cp reg %#x wrote=%#x read=%#x\n",regs[i][0],regs[i][1],back);
+            return 4;
+        }
+      } }
+    if(gguGxRead(this,0x806u) || gguGxRead(this,0x807u) || mp[1] || sc[0]) {
+        IOLog("DIVO GPU HFI: cp ring not fresh rptr=%u wptr=%u mp1=%u sc0=%#x\n",
+            gguGxRead(this,0x806u),gguGxRead(this,0x807u),mp[1],sc[0]);
+        return 5;
+    }
+    bzero(ring,GGU_CP_RING_BYTES);
+    {
+      const uint32_t init[]={gguPm4(0x17,1),1u<<27,gguPm4(0x48,7),
+          0x94bu,3u,0x20000000u,2u,list_iova,0u,1u<<31};
+      for(unsigned i=0;i<sizeof(init)/sizeof(init[0]);i++)ring[i]=init[i];
+      unsigned wptr=gguCpFence(ring,sizeof(init)/sizeof(init[0]),mem_iova,1u);
+      __asm__ volatile("dsb sy" ::: "memory");
+      IOLog("DIVO GPU HFI: cp ring prepared dwords=%u\n",wptr);
+      gguGxWrite(this,0x808u,1u);   /* release SQE halt */
+      gguGxWrite(this,0x807u,wptr); /* publish */
+      bool f1=gguCpWaitFence(this,mp,wptr,1u);
+      IOLog("DIVO GPU HFI: cp fence1 done=%d mp1=%u rptr=%u wptr=%u hw_fault=%#x\n",
+          f1?1:0,mp[1],gguGxRead(this,0x806u),gguGxRead(this,0x807u),gguGxRead(this,0x821u));
+      if(!f1)return 7;
+      unsigned at=gguCpMemWrite(ring,wptr,scratch_iova+0x100u,0xa7500001u);
+      if(!at)return 8;
+      unsigned wptr2=gguCpFence(ring,at,mem_iova,2u);
+      if(!wptr2)return 8;
+      __asm__ volatile("dsb sy" ::: "memory");
+      gguGxWrite(this,0x807u,wptr2);
+      bool f2=gguCpWaitFence(this,mp,wptr2,2u);
+      __asm__ volatile("dsb sy" ::: "memory");
+      uint32_t got=*(volatile uint32_t *)((uint8_t *)sc+0x100);
+      bool idle=gguCpIdle(this);
+      IOLog("DIVO GPU HFI: cp fence2 done=%d mp1=%u scratch_dma=%#x expected=%#x idle=%d rbbm=%#x\n",
+          f2?1:0,mp[1],got,0xa7500001u,idle?1:0,gguGxRead(this,0x210u));
+      if(!f2 || got!=0xa7500001u)return 9;
+      IOLog("DIVO GPU HFI: cp result=ok direct CP ring DMA verified\n");
+      return 0;
+    }
+}
+
 #endif

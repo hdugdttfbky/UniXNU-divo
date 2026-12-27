@@ -25,7 +25,7 @@ DEVICE_COMMANDS = ('help', 'ping', 'status', 'replay', 'sample', 'features',
                    'modem.status','modem.start','modem.stop','modem.suspend','modem.resume',
                    'gpu.hfi.pin','gpu.hfi.status','gpu.hfi.query','gpu.hfi.poll','gpu.hfi.log',
                    'gpu.gmu.load','gpu.gmu.start','gpu.gmu.status','gpu.hfi.door','gpu.clk','gpu.stack','gpu.share',
-                   'gpu.hfi.tables','gpu.hfi.core','gpu.hfi.startcmd','gpu.hfi.gx',
+                   'gpu.hfi.tables','gpu.hfi.core','gpu.hfi.startcmd','gpu.hfi.gx','gpu.hfi.cp',
                    'screen.start','screen.stop','screen.snapshot',
                    'input.status','input.release','input.keepalive')
 TOPICS = {
@@ -60,6 +60,7 @@ HELP = '''Device commands (new kernel needed except help/ping/status/replay/samp
   gpu.hfi.core            send HFI feature(id11)+core_fw_start(id14)+start(id10), wait ACKs
   gpu.hfi.startcmd           send HFI start(id10) alone and dump raw reply
   gpu.hfi.gx              HFI vote(id30) + OOB GX power-on handshake, read RBBM status
+  gpu.hfi.cp              configure Gen7_9_1 CP, init ring and verify direct CP DMA
   audio.status           audio implementation stage; no live hardware query
   audio.map              firmware/source board metadata; does not map MMIO
   audio.preflight        opted-in runtime firmware/provider status

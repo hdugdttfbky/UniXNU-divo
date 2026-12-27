@@ -35,7 +35,9 @@ void IODelay(unsigned);
 void *IOMalloc(size_t);
 void IOFree(void *, size_t);
 void IOLog(const char *, ...);
+void bzero(void *, size_t) noexcept;
 #include "divo_gpu_platform.h"
+#include "divo_gpu_dev.h"
 #include "divo_gpu_pack.h"
 #include "divo_gpu_memory.h"
 #include "divo_gpu_gmu_boot.h"
@@ -47,6 +49,10 @@ struct DivoGPU {
     unsigned mode, reservationCount, firmwarePowerState;
     bool hostPrepared, firmwareVerified, smmuActive, gmuFaulted, manualMemoryPinned;
     bool gmuWindowMapped, gmuActive;
+    bool devMappingsManaged, platformPoisoned;
+    uint8_t *devPointer(uint32_t);
+    struct ggd_pool devPool;
+    int mapDevAllocation(unsigned, bool clearOnly=false);
     struct gpp_report firmwarePower;
     struct gg_gmu_state gmuState;
     struct gg_gmu_state dummyState;
@@ -100,6 +106,7 @@ struct DivoGPU {
     bool gguRootClk(uint32_t, uint32_t);
     int gpuClkScmGpuInit();
     int gpuClkCommand();
+    int gpuHfiCp();
     struct ggs_regs lastScmOutput;
     struct ggs_state scmState;
     bool platformPrepared;

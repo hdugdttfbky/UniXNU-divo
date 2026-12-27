@@ -299,6 +299,7 @@ class DivoGPU : public IOService {
     int gmuHfiDoor();
     int gmuDoorCommand();
     int gpuClkCommand();
+    int gpuHfiCp();
     static int gmuHealthyFn(void *);
     struct ggp_report powerObservation;
     struct gpp_report firmwarePower;
@@ -1027,6 +1028,10 @@ void DivoGPU::hfiCommand(unsigned requests)
             IOLog("DIVO GPU HFI: start code=%d ack=%d status=%#x gfx_clk=%#x rpmh_pwr=%#x hfi_ctrl=%#x\n",
                 e,ack,status,gfx,rpmh,ctrl);
         }
+    }
+    if(requests&GGT_HFI_CP) {
+        int r=gpuHfiCp();
+        IOLog("DIVO GPU HFI: cp code=%d\n",r);
     }
     if(requests&GGT_HFI_GX) {
         if(!manualMemoryPinned || !gmuActive || !smmuActive) {
