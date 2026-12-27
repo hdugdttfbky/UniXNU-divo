@@ -922,6 +922,49 @@ void DivoGPU::hfiCommand(unsigned requests)
             }
         }
     }
+    if(requests&GGT_HFI_CORE) {
+        if(!manualMemoryPinned || !gmuActive || !smmuActive) {
+            IOLog("DIVO GPU HFI: core rejected reason=not-active pin=%u gmu=%u smmu=%u\n",
+                manualMemoryPinned,gmuActive,smmuActive);
+        } else {
+            /* HFI stages 13-14 (method borrowed from Ace 5): program the
+             * FEATURE control (id 11), CORE_FW_START (id 14) and START
+             * (id 10), waiting for each ACK before the next. After each
+             * step read the GMU power/clock state registers so a failed
+             * transition is visible. */
+            static const uint32_t feature[4]={0,1,1,0};
+            static const uint32_t core[2]={0,0};
+            static const uint32_t start[1]={0};
+            struct { unsigned id; const uint32_t *w; unsigned n; const char *name; } steps[3]={
+                {11,feature,4,"feature"},{14,core,2,"core_fw_start"},{10,start,1,"start"} };
+            for(unsigned s=0;s<3;s++) {
+                uint32_t m[8];unsigned n=steps[s].n;
+                hfiSequence=(hfiSequence+1)&4095;if(!hfiSequence)hfiSequence=1;
+                m[0]=(hfiSequence<<20)|(n<<8)|steps[s].id;
+                for(unsigned i=1;i<n;i++)m[i]=steps[s].w[i];
+                int e=ggh_send(&io,m,n);
+                if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+                int ack=0;uint32_t status=0xffffffffu;
+                if(!e) for(unsigned w=0;w<5000 && !ack;w++) {
+                    uint32_t r[256];unsigned rn=0;
+                    if(!ggh_receive(&io,1,r,256,&rn)) {
+                        if(rn>=3 && r[0] && (r[0]&255)==steps[s].id && ((r[0]>>16)&15)==1 &&
+                           (r[1]&~(1u<<19))==m[0]) {
+                            unsigned si=(rn>=4)?3:2;status=r[si];ack=1;break;
+                        }
+                    }
+                    IODelay(100);
+                }
+                uint32_t gfx=0xffffffffu,rpmh=0xffffffffu,ctrl=0xffffffffu;
+                gmuReadWord(this,0x1f8d0,&gfx);
+                gmuReadWord(this,0x1f8ec,&rpmh);
+                gmuReadWord(this,0x1f980,&ctrl);
+                IOLog("DIVO GPU HFI: core step=%s id=%u words=%u code=%d ack=%d status=%#x gfx_clk=%#x rpmh_pwr=%#x hfi_ctrl=%#x\n",
+                    steps[s].name,steps[s].id,n,e,ack,status,gfx,rpmh,ctrl);
+                if(e||!ack||status) break;
+            }
+        }
+    }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;
         for(unsigned q=1;q<=2;++q)for(unsigned packet=0;packet<8;++packet) {
