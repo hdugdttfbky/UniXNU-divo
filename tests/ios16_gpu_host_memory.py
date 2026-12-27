@@ -135,7 +135,7 @@ public:
 '''
 fixture += source[begin:end]
 impl=(ROOT/'ios16/gpu/divo_gpu_dev_impl.h').read_text()
-fixture += impl.replace('__asm__ volatile("dsb sy" ::: "memory")','__sync_synchronize()')
+fixture += impl.replace('__asm__ volatile("dsb ish" ::: "memory")','__sync_synchronize()')
 mapping=(ROOT/'ios16/gpu/divo_gpu_mapping_impl.h').read_text()
 fixture += mapping[:mapping.index('int DivoGPU::auditMemstoreMappings()')]
 fixture += r'''

@@ -451,7 +451,11 @@ bool DivoGPU::loadFirmware(struct gg_pack *pack)
     return true;
 }
 
-static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }
+/* Inner-shareable full barrier. Normal-memory publication (cache maintenance
+ * + subsequent device reads) only needs inner-shareable ordering; dsb sy also
+ * waits on outer/device-domain transactions, and a stalled GPU/GMU DMA
+ * transaction can hold that domain open forever. */
+static void gpuHfiBarrier(void *) { __asm__ volatile("dsb ish" ::: "memory"); }
 static IOBufferMemoryDescriptor *gpuAllocateHostMemory(size_t bytes,bool shared=false)
 {
     /* InhibitCache is Device memory on arm64: bzero's DC ZVA faults even

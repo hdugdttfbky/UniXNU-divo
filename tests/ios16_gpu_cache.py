@@ -23,14 +23,14 @@ with tempfile.TemporaryDirectory() as directory:
     asm = assembly.read_text().lower()
     assert re.search(r'\bmrs\s+x\d+,\s*ctr_el0', asm)
     assert re.search(r'\bdc\s+cvac,\s*x\d+', asm)
-    assert re.search(r'\bdsb\s+sy\b', asm)
+    assert re.search(r'\bdsb\s+ish\b', asm)
     assert not re.search(r'\bdc\s+(?:zva|ivac|civac)\b', asm)
     text = source.read_text()
     substitutions = {
         '#if !defined(__aarch64__)': '#if 0',
         '__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));': 'ctr=test_ctr;',
         '__asm__ volatile("dc cvac, %0" :: "r"(at) : "memory");': 'record(at);',
-        '__asm__ volatile("dsb sy" ::: "memory");': '++barriers;',
+        '__asm__ volatile("dsb ish" ::: "memory");': '++barriers;',
     }
     for old, new in substitutions.items():
         assert text.count(old) == 1

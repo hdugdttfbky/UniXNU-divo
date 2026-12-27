@@ -30,7 +30,11 @@ int divo_gpu_cache_publish(const void *cpu,size_t bytes)
         if(at==last)break;
         at+=line;
     }
-    __asm__ volatile("dsb sy" ::: "memory");
+    /* Inner-shareable barrier: the CPU's own cache maintenance is ordered
+     * against subsequent inner-shareable observers without waiting for an
+     * unrelated device/outer-domain transaction to retire (dsb sy waits on
+     * all domains and has wedged when GPU/GMU DMA was active). */
+    __asm__ volatile("dsb ish" ::: "memory");
     return 1;
 }
 #endif

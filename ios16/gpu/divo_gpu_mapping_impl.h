@@ -131,7 +131,9 @@ int DivoGPU::ipcAllocate(uint32_t bytes,uint32_t alignment,uint32_t flags,uint32
 int DivoGPU::syncDevMappings()
 {
     if(fenceMapped && auditFenceMappings())return 8;
+    IOLog("DIVO GPU MAPPING: sync enter\n");
     if(!platformPrepared || platformPoisoned || !manualMemoryPinned || !gpuTableMemory || !tableMemory || !platformPower())return 8;
+    IOLog("DIVO GPU MAPPING: sync phase=power ok\n");
     uint32_t power=platformRead(0x3d7e340);
     if(power==0xffffffffu)return 8;
     if((power&3)!=3 && ((power&3)!=0 || platformRead(0x3d8ec40) ||
