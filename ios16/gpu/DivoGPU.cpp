@@ -909,7 +909,7 @@ void DivoGPU::hfiCommand(unsigned requests)
                 if(!e) for(unsigned w=0;w<5000;w++) {
                     uint32_t r[256];unsigned rn=0;
                     if(!ggh_receive(&io,1,r,256,&rn)) {
-                        if(rn>=3 && (r[0]&255)==tables[t].n && ((r[0]>>16)&15)==1 &&
+                        if(rn>=3 && r[0] && (r[0]&255)==tables[t].id && ((r[0]>>16)&15)==1 &&
                            (r[1]&~(1u<<19))==m[0]) {
                             unsigned si=(rn>=4)?3:2;status=r[si];ack=1;break;
                         }
