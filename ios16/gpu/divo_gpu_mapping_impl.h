@@ -167,13 +167,17 @@ int DivoGPU::syncDevMappings()
             if(ttbr!=(roots[i]|((uint64_t)asids[i]<<48)) || ttbr1!=((uint64_t)asids[i]<<48))return 8;
         }
     }
+    IOLog("DIVO GPU MAPPING: sync phase=checks done\n");
     if(!divo_gpu_cache_publish(gpuTableMemory->getBytesNoCopy(),(size_t)gpuTableMemory->getLength()) ||
        !divo_gpu_cache_publish(tableMemory->getBytesNoCopy(),(size_t)tableMemory->getLength()))return 8;
     gpuHfiBarrier(NULL);
+    IOLog("DIVO GPU MAPPING: sync phase=cache published\n");
     for(unsigned i=0;i<2;i++)if(active[i]) {
+        IOLog("DIVO GPU MAPPING: sync phase=tlbi ctx%u\n",i);
         platformWrite(bases[i]+0x618,0);platformWrite(bases[i]+0x7f0,0xffffffff);
         if(!platformPoll(bases[i]+0x7f4,1,0))return 8;
     }
+    IOLog("DIVO GPU MAPPING: sync phase=tlbi done\n");
     return 0;
 }
 

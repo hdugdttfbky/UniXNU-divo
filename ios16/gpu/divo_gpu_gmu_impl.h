@@ -724,15 +724,11 @@ int DivoGPU::gpuHfiCp()
         gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
     }
     IOLog("DIVO GPU HFI: cp step1 protect done\n");
-    /* --- 2. Clock-gating controller global sequence ------------------------ */
-    IOLog("DIVO GPU HFI: cp step2 cgc start\n");
-    gguGxWrite(0x000adu,1u);
-    gguGxWrite(0x0011eu,1u);
-    gguGxWrite(0x0011fu,1u);
-    bool p2s=gguGxPoll(0x00122u,1u,1u,100);
-    gguGxWrite(0x000adu,0u);
-    IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
-    if(!p2s)return 2;
+    /* --- 2. Allocate ring/memptrs/scratch/list from the dev pool -----------
+     * Keep the CGC global sequence until after every page-table publication
+     * and TLBI (step 6): our dynamic mapDevAllocation calls issue SMMU TLB
+     * invalidations, and running them while GX is clock/power active can
+     * stall the SMMU. Ace 5 builds its tables offline before CGC. */
     /* --- 3. Allocate ring/memptrs/scratch/list from the dev pool ----------- */
     IOLog("DIVO GPU HFI: cp step3 alloc start count=%u\n",devPool.count);
     { struct gg_pack *chk=(struct gg_pack *)IOMalloc(sizeof(*chk));
@@ -851,6 +847,15 @@ int DivoGPU::gpuHfiCp()
       unsigned wptr=gguCpFence(ring,sizeof(init)/sizeof(init[0]),mem_iova,1u);
       gguFlush(ring,GGU_CP_RING_BYTES);
       IOLog("DIVO GPU HFI: cp ring prepared dwords=%u\n",wptr);
+      /* --- 6. Clock-gating controller global sequence, after all TLBI ----- */
+      IOLog("DIVO GPU HFI: cp step6 cgc start\n");
+      gguGxWrite(0x000adu,1u);
+      gguGxWrite(0x0011eu,1u);
+      gguGxWrite(0x0011fu,1u);
+      bool p2s=gguGxPoll(0x00122u,1u,1u,100);
+      gguGxWrite(0x000adu,0u);
+      IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
+      if(!p2s)return 2;
       gguGxWrite(0x808u,1u);   /* release SQE halt */
       gguGxWrite(0x807u,wptr); /* publish */
       bool f1=gguCpWaitFence(mp,wptr,1u);
