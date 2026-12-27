@@ -202,17 +202,30 @@ int DivoGPU::configureDevMappings()
 
 int DivoGPU::mapDevAllocation(unsigned index,bool clearOnly)
 {
-    if(!devMappingsManaged || platformPoisoned || !ggd_pool_valid(&devPool) || index>=devPool.count)return 8;
+    if(!devMappingsManaged || platformPoisoned || !ggd_pool_valid(&devPool) || index>=devPool.count) {
+        IOLog("DIVO GPU MAPPING: map refused index=%u managed=%u poisoned=%u valid=%u count=%u\n",
+            index,devMappingsManaged,platformPoisoned,ggd_pool_valid(&devPool),devPool.count);
+        return 8;
+    }
     struct ggm_tables gpu,gmu;struct ggm_owned owned;
-    if(!gpuMappingTable(gpuTableMemory,gpuRoot,&gpu) || !gpuMappingTable(tableMemory,gmuRoot,&gmu) ||
-       !gpuMappingOwned(devMemory,&owned) ||
-       !ggm_allocation(&gpu,&gmu,&owned,&devPool.allocations[index],devUcode[index],GGM_CHECK))return 8;
-    if(syncDevMappings())return 8;
+    int t1=gpuMappingTable(gpuTableMemory,gpuRoot,&gpu),t2=gpuMappingTable(tableMemory,gmuRoot,&gmu);
+    int o1=gpuMappingOwned(devMemory,&owned);
+    int c1=t1&&t2&&o1?ggm_allocation(&gpu,&gmu,&owned,&devPool.allocations[index],devUcode[index],GGM_CHECK):0;
+    if(!t1||!t2||!o1||!c1) {
+        const struct ggd_allocation &a=devPool.allocations[index];
+        IOLog("DIVO GPU MAPPING: map precheck failed index=%u gpu_tbl=%d gmu_tbl=%d owned=%d ggm_check=%d off=%#x bytes=%#x flags=%#x ucode=%u\n",
+            index,t1,t2,o1,c1,a.offset,a.bytes,a.flags,devUcode[index]);
+        return 8;
+    }
+    if(syncDevMappings()) {
+        IOLog("DIVO GPU MAPPING: map precheck sync failed index=%u\n",index);
+        return 8;
+    }
     if(!ggm_allocation(&gpu,&gmu,&owned,&devPool.allocations[index],devUcode[index],GGM_CLEAR) ||
-       syncDevMappings()) {platformPoisoned=true;return 8;}
+       syncDevMappings()) {IOLog("DIVO GPU MAPPING: map clear failed index=%u\n",index);platformPoisoned=true;return 8;}
     if(clearOnly)return 0; /* Revoke every alias before copying executable assets. */
     if(!ggm_allocation(&gpu,&gmu,&owned,&devPool.allocations[index],devUcode[index],GGM_APPLY) ||
-       syncDevMappings()) {platformPoisoned=true;return 8;}
+       syncDevMappings()) {IOLog("DIVO GPU MAPPING: map apply failed index=%u\n",index);platformPoisoned=true;return 8;}
     const struct ggd_allocation &a=devPool.allocations[index];
     IOLog("DIVO GPU MAPPING: allocation=%u offset=%#x bytes=%#x flags=%#x ucode=%u gpu_attrs=%#llx gmu_attrs=%#llx synced=1\n",
         index,a.offset,a.bytes,a.flags,devUcode[index],(unsigned long long)ggm_attributes(a.flags,0,devUcode[index]),
