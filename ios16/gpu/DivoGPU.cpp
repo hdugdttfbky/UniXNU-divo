@@ -949,6 +949,18 @@ void DivoGPU::hfiCommand(unsigned requests)
                 if(!e) for(unsigned w=0;w<5000 && !ack && raw<4;w++) {
                     uint32_t r[256];unsigned rn=0;
                     if(!ggh_receive(&io,1,r,256,&rn)) {
+                        /* F2H MEM_ALLOC (id 20, type 0): the firmware asks the
+                         * host for memory while START runs; answer it through
+                         * the existing gga responder and keep waiting. */
+                        if(rn>=3 && r[0] && (r[0]&255)==20u && ((r[0]>>16)&15)==0 && hfiAllocReady) {
+                            uint32_t rep[GGA_HDR_WORDS];unsigned repn=0;
+                            int g=gga_handle(&hfiAllocOps,&hfiPump.alloc,r,rn,rep,GGA_HDR_WORDS,&repn);
+                            int se=(g==GGA_OK)?ggh_send(&io,rep,repn):-1;
+                            if(!se){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+                            IOLog("DIVO GPU HFI: alloc req step=%s kind=%u flags=%#x bytes=%u handle=%u -> gga=%d send=%d\n",
+                                steps[s].name,rn>5?r[5]:0,rn>4?r[4]:0,rn>9?r[9]:0,rn>8?r[8]:0,g,se);
+                            continue;
+                        }
                         if(rn>=3 && r[0] && (r[0]&255)==steps[s].id && ((r[0]>>16)&15)==1 &&
                            (r[1]&~(1u<<19))==m[0]) {
                             unsigned si=(rn>=4)?3:2;status=r[si];ack=1;break;
@@ -956,6 +968,9 @@ void DivoGPU::hfiCommand(unsigned requests)
                         if(raw<4) {
                             IOLog("DIVO GPU HFI: core raw step=%s n=%u w0=%#x w1=%#x w2=%#x w3=%#x\n",
                                 steps[s].name,rn,r[0],rn>1?r[1]:0,rn>2?r[2]:0,rn>3?r[3]:0);
+                            for(unsigned j=4;j<rn && j<16;j+=4)
+                                IOLog("DIVO GPU HFI: core raw +%u=%#x %#x %#x %#x\n",j,
+                                    r[j],j+1<rn?r[j+1]:0,j+2<rn?r[j+2]:0,j+3<rn?r[j+3]:0);
                             ++raw;
                         }
                     }
@@ -987,6 +1002,15 @@ void DivoGPU::hfiCommand(unsigned requests)
             for(unsigned w=0;w<5000 && !ack;w++) {
                 uint32_t r[256];unsigned rn=0;
                 if(!ggh_receive(&io,1,r,256,&rn)) {
+                    if(rn>=3 && r[0] && (r[0]&255)==20u && ((r[0]>>16)&15)==0 && hfiAllocReady) {
+                        uint32_t rep[GGA_HDR_WORDS];unsigned repn=0;
+                        int g=gga_handle(&hfiAllocOps,&hfiPump.alloc,r,rn,rep,GGA_HDR_WORDS,&repn);
+                        int se=(g==GGA_OK)?ggh_send(&io,rep,repn):-1;
+                        if(!se){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+                        IOLog("DIVO GPU HFI: alloc req step=start kind=%u flags=%#x bytes=%u handle=%u -> gga=%d send=%d\n",
+                            rn>5?r[5]:0,rn>4?r[4]:0,rn>9?r[9]:0,rn>8?r[8]:0,g,se);
+                        continue;
+                    }
                     IOLog("DIVO GPU HFI: start raw n=%u w0=%#x w1=%#x w2=%#x w3=%#x\n",
                         rn,r[0],rn>1?r[1]:0,rn>2?r[2]:0,rn>3?r[3]:0);
                     if(rn>=3 && r[0] && ((r[0]>>16)&15)==1 && (r[1]&~(1u<<19))==m[0]) {
