@@ -566,30 +566,30 @@ static inline uint32_t gguPm4(unsigned opcode, unsigned count)
 }
 /* GX registers live at 0x3d00000 + reg*4 (platform window 0, 0x40000 bytes).
  * GMU / GPU-CX registers (reg >= 0x1a000) live in the GMU window. */
-static uint32_t gguGxRead(DivoGPU *self, uint32_t reg)
+uint32_t DivoGPU::gguGxRead(uint32_t reg)
 {
     if(reg>=0x1a000u) {
         uint32_t v=0xffffffffu;
-        if(DivoGPU::gmuReadWord(self,reg,&v))return 0xffffffffu;
+        if(gmuReadWord(this,reg,&v))return 0xffffffffu;
         return v;
     }
-    return self->platformRead(0x3d00000ull+(uint64_t)reg*4u);
+    return platformRead(0x3d00000ull+(uint64_t)reg*4u);
 }
-static bool gguGxWrite(DivoGPU *self, uint32_t reg, uint32_t value)
+bool DivoGPU::gguGxWrite(uint32_t reg, uint32_t value)
 {
     if(reg>=0x1a000u) {
-        if(DivoGPU::gmuWriteWord(self,reg,value))return false;
+        if(gmuWriteWord(this,reg,value))return false;
         __asm__ volatile("dsb sy" ::: "memory");
         return true;
     }
-    self->platformWrite(0x3d00000ull+(uint64_t)reg*4u,value);
+    platformWrite(0x3d00000ull+(uint64_t)reg*4u,value);
     return true;
 }
-static bool gguGxPoll(DivoGPU *self, uint32_t reg, uint32_t mask, uint32_t expected,
+bool DivoGPU::gguGxPoll(uint32_t reg, uint32_t mask, uint32_t expected,
     unsigned tries)
 {
     for(unsigned i=0;i<tries;++i) {
-        if((gguGxRead(self,reg)&mask)==expected)return true;
+        if((gguGxRead(reg)&mask)==expected)return true;
         IODelay(100);
     }
     return false;
@@ -668,23 +668,23 @@ static unsigned gguCpMemWrite(uint32_t *ring, unsigned at, uint32_t dst, uint32_
     ring[at++]=dst;ring[at++]=0;ring[at++]=value;
     return at;
 }
-static bool gguCpWaitFence(DivoGPU *self, volatile uint32_t *mp, unsigned wptr, uint32_t fence)
+bool DivoGPU::gguCpWaitFence(volatile uint32_t *mp, unsigned wptr, uint32_t fence)
 {
     for(unsigned i=0;i<2000;i++) {
         __asm__ volatile("dsb sy" ::: "memory");
-        uint32_t rptr=gguGxRead(self,0x806u);
+        uint32_t rptr=gguGxRead(0x806u);
         if(mp[1]==fence && rptr==wptr)return true;
         IODelay(100);
     }
     IOLog("DIVO GPU HFI: cp wait timeout fence=%u mp1=%u rptr=%u wptr=%u hw_fault=%#x int_status=%#x\n",
-        fence,mp[1],gguGxRead(self,0x806u),gguGxRead(self,0x807u),
-        gguGxRead(self,0x821u),gguGxRead(self,0x823u));
+        fence,mp[1],gguGxRead(0x806u),gguGxRead(0x807u),
+        gguGxRead(0x821u),gguGxRead(0x823u));
     return false;
 }
-static bool gguCpIdle(DivoGPU *self)
+bool DivoGPU::gguCpIdle()
 {
     for(unsigned i=0;i<2000;i++) {
-        if(!(gguGxRead(self,0x210u)&(1u<<23)))return true;
+        if(!(gguGxRead(0x210u)&(1u<<23)))return true;
         IODelay(100);
     }
     return false;
@@ -703,19 +703,19 @@ int DivoGPU::gpuHfiCp()
       else IOLog("DIVO GPU HFI: cp pre gfx_clk unreadable\n"); }
     /* --- 1. GX register configuration -------------------------------------- */
     for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)
-        gguGxWrite(this,gguGxPairs[i].reg,gguGxPairs[i].value);
-    { uint32_t v=gguGxRead(this,0x8e28u); gguGxWrite(this,0x8e28u,v|(1u<<19)); }
-    { uint32_t v=gguGxRead(this,0x3c00u); gguGxWrite(this,0x3c00u,(v&~(7u<<29))|(1u<<29)); }
+        gguGxWrite(gguGxPairs[i].reg,gguGxPairs[i].value);
+    { uint32_t v=gguGxRead(0x8e28u); gguGxWrite(0x8e28u,v|(1u<<19)); }
+    { uint32_t v=gguGxRead(0x3c00u); gguGxWrite(0x3c00u,(v&~(7u<<29))|(1u<<29)); }
     for(unsigned i=0;i<48u;i++) {
         const uint32_t *pr=gguGxProtected[i];
-        gguGxWrite(this,0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
+        gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
     }
     /* --- 2. Clock-gating controller global sequence ------------------------ */
-    gguGxWrite(this,0x000adu,1u);
-    gguGxWrite(this,0x0011eu,1u);
-    gguGxWrite(this,0x0011fu,1u);
-    bool p2s=gguGxPoll(this,0x00122u,1u,1u,100);
-    gguGxWrite(this,0x000adu,0u);
+    gguGxWrite(0x000adu,1u);
+    gguGxWrite(0x0011eu,1u);
+    gguGxWrite(0x0011fu,1u);
+    bool p2s=gguGxPoll(0x00122u,1u,1u,100);
+    gguGxWrite(0x000adu,0u);
     IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
     if(!p2s)return 2;
     /* --- 3. Allocate ring/memptrs/scratch/list from the dev pool ----------- */
@@ -760,27 +760,27 @@ int DivoGPU::gpuHfiCp()
         ((uint32_t)(sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]))<<8);
     { unsigned at=4;
       for(unsigned i=0;i<sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]);++i) {
-        list[at++]=gguGxIfpc[i];list[at++]=gguGxRead(this,gguGxIfpc[i]);
+        list[at++]=gguGxIfpc[i];list[at++]=gguGxRead(gguGxIfpc[i]);
       }
       for(unsigned i=0;i<sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]);++i) {
-        list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(this,gguGxPreempt[i]);
+        list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(gguGxPreempt[i]);
       } }
     __asm__ volatile("dsb sy" ::: "memory");
     /* --- 5. SQE instruction base and CP ring register block ---------------- */
-    gguGxWrite(this,0x830u,0x61000000u); gguGxWrite(this,0x831u,0u);
+    gguGxWrite(0x830u,0x61000000u); gguGxWrite(0x831u,0u);
     { const uint32_t regs[7][2]={{0x800u,ring_iova},{0x801u,0},{0x802u,0x20cu},
         {0x804u,mem_iova},{0x805u,0},{0xa98u,mem_iova+8u},{0xa99u,0}};
       for(unsigned i=0;i<7;i++) {
-        gguGxWrite(this,regs[i][0],regs[i][1]);
-        uint32_t back=gguGxRead(this,regs[i][0]);
+        gguGxWrite(regs[i][0],regs[i][1]);
+        uint32_t back=gguGxRead(regs[i][0]);
         if(back!=regs[i][1]) {
             IOLog("DIVO GPU HFI: cp reg %#x wrote=%#x read=%#x\n",regs[i][0],regs[i][1],back);
             return 4;
         }
       } }
-    if(gguGxRead(this,0x806u) || gguGxRead(this,0x807u) || mp[1] || sc[0]) {
+    if(gguGxRead(0x806u) || gguGxRead(0x807u) || mp[1] || sc[0]) {
         IOLog("DIVO GPU HFI: cp ring not fresh rptr=%u wptr=%u mp1=%u sc0=%#x\n",
-            gguGxRead(this,0x806u),gguGxRead(this,0x807u),mp[1],sc[0]);
+            gguGxRead(0x806u),gguGxRead(0x807u),mp[1],sc[0]);
         return 5;
     }
     for(unsigned zi=0;zi<GGU_CP_RING_BYTES/4u;zi++)ring[zi]=0;
@@ -791,24 +791,24 @@ int DivoGPU::gpuHfiCp()
       unsigned wptr=gguCpFence(ring,sizeof(init)/sizeof(init[0]),mem_iova,1u);
       __asm__ volatile("dsb sy" ::: "memory");
       IOLog("DIVO GPU HFI: cp ring prepared dwords=%u\n",wptr);
-      gguGxWrite(this,0x808u,1u);   /* release SQE halt */
-      gguGxWrite(this,0x807u,wptr); /* publish */
-      bool f1=gguCpWaitFence(this,mp,wptr,1u);
+      gguGxWrite(0x808u,1u);   /* release SQE halt */
+      gguGxWrite(0x807u,wptr); /* publish */
+      bool f1=gguCpWaitFence(mp,wptr,1u);
       IOLog("DIVO GPU HFI: cp fence1 done=%d mp1=%u rptr=%u wptr=%u hw_fault=%#x\n",
-          f1?1:0,mp[1],gguGxRead(this,0x806u),gguGxRead(this,0x807u),gguGxRead(this,0x821u));
+          f1?1:0,mp[1],gguGxRead(0x806u),gguGxRead(0x807u),gguGxRead(0x821u));
       if(!f1)return 7;
       unsigned at=gguCpMemWrite(ring,wptr,scratch_iova+0x100u,0xa7500001u);
       if(!at)return 8;
       unsigned wptr2=gguCpFence(ring,at,mem_iova,2u);
       if(!wptr2)return 8;
       __asm__ volatile("dsb sy" ::: "memory");
-      gguGxWrite(this,0x807u,wptr2);
-      bool f2=gguCpWaitFence(this,mp,wptr2,2u);
+      gguGxWrite(0x807u,wptr2);
+      bool f2=gguCpWaitFence(mp,wptr2,2u);
       __asm__ volatile("dsb sy" ::: "memory");
       uint32_t got=*(volatile uint32_t *)((uint8_t *)sc+0x100);
-      bool idle=gguCpIdle(this);
+      bool idle=gguCpIdle();
       IOLog("DIVO GPU HFI: cp fence2 done=%d mp1=%u scratch_dma=%#x expected=%#x idle=%d rbbm=%#x\n",
-          f2?1:0,mp[1],got,0xa7500001u,idle?1:0,gguGxRead(this,0x210u));
+          f2?1:0,mp[1],got,0xa7500001u,idle?1:0,gguGxRead(0x210u));
       if(!f2 || got!=0xa7500001u)return 9;
       IOLog("DIVO GPU HFI: cp result=ok direct CP ring DMA verified\n");
       return 0;
