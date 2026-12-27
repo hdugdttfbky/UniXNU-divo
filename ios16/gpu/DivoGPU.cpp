@@ -945,12 +945,18 @@ void DivoGPU::hfiCommand(unsigned requests)
                 int e=ggh_send(&io,m,n);
                 if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
                 int ack=0;uint32_t status=0xffffffffu;
-                if(!e) for(unsigned w=0;w<5000 && !ack;w++) {
+                int raw=0;
+                if(!e) for(unsigned w=0;w<5000 && !ack && raw<4;w++) {
                     uint32_t r[256];unsigned rn=0;
                     if(!ggh_receive(&io,1,r,256,&rn)) {
                         if(rn>=3 && r[0] && (r[0]&255)==steps[s].id && ((r[0]>>16)&15)==1 &&
                            (r[1]&~(1u<<19))==m[0]) {
                             unsigned si=(rn>=4)?3:2;status=r[si];ack=1;break;
+                        }
+                        if(raw<4) {
+                            IOLog("DIVO GPU HFI: core raw step=%s n=%u w0=%#x w1=%#x w2=%#x w3=%#x\n",
+                                steps[s].name,rn,r[0],rn>1?r[1]:0,rn>2?r[2]:0,rn>3?r[3]:0);
+                            ++raw;
                         }
                     }
                     IODelay(100);
@@ -963,6 +969,37 @@ void DivoGPU::hfiCommand(unsigned requests)
                     steps[s].name,steps[s].id,n,e,ack,status,gfx,rpmh,ctrl);
                 if(e||!ack||status) break;
             }
+        }
+    }
+    if(requests&GGT_HFI_START) {
+        if(!manualMemoryPinned || !gmuActive || !smmuActive) {
+            IOLog("DIVO GPU HFI: start rejected reason=not-active pin=%u gmu=%u smmu=%u\n",
+                manualMemoryPinned,gmuActive,smmuActive);
+        } else {
+            /* HFI stage 14 START alone (id 10): dump the first raw replies so a
+             * mismatch in framing/length is visible instead of silently lost. */
+            uint32_t m[4];
+            hfiSequence=(hfiSequence+1)&4095;if(!hfiSequence)hfiSequence=1;
+            m[0]=(hfiSequence<<20)|(1u<<8)|10u;m[1]=m[2]=m[3]=0;
+            int e=ggh_send(&io,m,1);
+            if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+            int ack=0;uint32_t status=0xffffffffu;
+            for(unsigned w=0;w<5000 && !ack;w++) {
+                uint32_t r[256];unsigned rn=0;
+                if(!ggh_receive(&io,1,r,256,&rn)) {
+                    IOLog("DIVO GPU HFI: start raw n=%u w0=%#x w1=%#x w2=%#x w3=%#x\n",
+                        rn,r[0],rn>1?r[1]:0,rn>2?r[2]:0,rn>3?r[3]:0);
+                    if(rn>=3 && r[0] && ((r[0]>>16)&15)==1 && (r[1]&~(1u<<19))==m[0]) {
+                        status=r[(rn>=4)?3:2];ack=1;
+                    }
+                    break;
+                }
+                IODelay(100);
+            }
+            uint32_t gfx=0xffffffffu,rpmh=0xffffffffu,ctrl=0xffffffffu;
+            gmuReadWord(this,0x1f8d0,&gfx);gmuReadWord(this,0x1f8ec,&rpmh);gmuReadWord(this,0x1f980,&ctrl);
+            IOLog("DIVO GPU HFI: start code=%d ack=%d status=%#x gfx_clk=%#x rpmh_pwr=%#x hfi_ctrl=%#x\n",
+                e,ack,status,gfx,rpmh,ctrl);
         }
     }
     if(requests&GGT_HFI_POLL) {
