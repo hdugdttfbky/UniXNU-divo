@@ -148,8 +148,16 @@ int DivoGPU::syncDevMappings()
              * A matching root alone does not establish translation format,
              * permissions, ASID or stream ownership. Never repair a foreign CB.
              */
-            if(control!=0x27 || (platformRead(bases[i]+0x58)&0xc00001feu) || (platformRead(bases[i]+0x7f4)&1) ||
-               platformRead(bases[i]+0x10)!=0x38071 || platformRead(bases[i]+0x30)!=0x80802020 ||
+            IOLog("DIVO GPU MAPPING: sync ctx%u ctl=%#x fsr=%#x sync=%#x tcr2=%#x tcr=%#x mair0=%#x mair1=%#x cba2=%#x cbar=%#x smr=%#x s2cr=%#x ttbr=%#llx ttbr1=%#llx\n",
+                i,control,platformRead(bases[i]+0x58),platformRead(bases[i]+0x7f4),
+                platformRead(bases[i]+0x10),platformRead(bases[i]+0x30),
+                platformRead(bases[i]+0x38),platformRead(bases[i]+0x3c),
+                platformRead(0x3da1800+4*banks[i]),platformRead(0x3da1000+4*banks[i]),
+                platformRead(0x3da0800+4*slots[i]),platformRead(0x3da0c00+4*slots[i]),
+                (unsigned long long)((uint64_t)platformRead(bases[i]+0x20)|((uint64_t)platformRead(bases[i]+0x24)<<32)),
+                (unsigned long long)((uint64_t)platformRead(bases[i]+0x28)|((uint64_t)platformRead(bases[i]+0x2c)<<32)));
+            if((control&~0x1040u)!=0x27 || (platformRead(bases[i]+0x58)&0xc00001feu) || (platformRead(bases[i]+0x7f4)&1) ||
+               (platformRead(bases[i]+0x10)&~0x60u)!=0x38011 || platformRead(bases[i]+0x30)!=0x80802020 ||
                platformRead(bases[i]+0x38)!=0xff44 || platformRead(bases[i]+0x3c)!=0 ||
                platformRead(0x3da1800+4*banks[i])!=1 || platformRead(0x3da1000+4*banks[i])!=0x1f300 ||
                platformRead(0x3da0800+4*slots[i])!=(0x80000000u|sids[i]) ||
