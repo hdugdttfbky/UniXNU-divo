@@ -674,13 +674,11 @@ static bool gguCpWaitFence(DivoGPU *self, volatile uint32_t *mp, unsigned wptr, 
         __asm__ volatile("dsb sy" ::: "memory");
         uint32_t rptr=gguGxRead(self,0x806u);
         if(mp[1]==fence && rptr==wptr)return true;
-        if(gguGxRead(self,0x821u) || gguGxRead(self,0x823u)) {
-            IOLog("DIVO GPU HFI: cp wait fault hw_fault=%#x int_status=%#x\n",
-                gguGxRead(self,0x821u),gguGxRead(self,0x823u));
-            return false;
-        }
         IODelay(100);
     }
+    IOLog("DIVO GPU HFI: cp wait timeout fence=%u mp1=%u rptr=%u wptr=%u hw_fault=%#x int_status=%#x\n",
+        fence,mp[1],gguGxRead(self,0x806u),gguGxRead(self,0x807u),
+        gguGxRead(self,0x821u),gguGxRead(self,0x823u));
     return false;
 }
 static bool gguCpIdle(DivoGPU *self)
@@ -699,6 +697,10 @@ int DivoGPU::gpuHfiCp()
             manualMemoryPinned,gmuActive,smmuActive,devMappingsManaged,platformPoisoned,platformPrepared);
         return 1;
     }
+    { uint32_t gfx=0xffffffffu;
+      if(gmuReadWord(this,0x1f8d0,&gfx)==0)
+          IOLog("DIVO GPU HFI: cp pre gfx_clk=%#x (expect bits0-1=0 when GX is powered)\n",gfx);
+      else IOLog("DIVO GPU HFI: cp pre gfx_clk unreadable\n"); }
     /* --- 1. GX register configuration -------------------------------------- */
     for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)
         gguGxWrite(this,gguGxPairs[i].reg,gguGxPairs[i].value);
@@ -717,16 +719,26 @@ int DivoGPU::gpuHfiCp()
     IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
     if(!p2s)return 2;
     /* --- 3. Allocate ring/memptrs/scratch/list from the dev pool ----------- */
-    unsigned ring_i=ggd_alloc(&devPool,GGU_CP_RING_BYTES,4096,0x33f,0);
-    unsigned mem_i=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
-    unsigned scratch_i=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
-    unsigned list_i=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
-    if((int)ring_i<0 || (int)mem_i<0 || (int)scratch_i<0 || (int)list_i<0) {
+    int ring_n=ggd_alloc(&devPool,GGU_CP_RING_BYTES,4096,0x33f,0);
+    int mem_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
+    int scratch_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
+    int list_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
+    if(ring_n<0 || mem_n<0 || scratch_n<0 || list_n<0) {
         IOLog("DIVO GPU HFI: cp alloc failed ring=%d mem=%d scratch=%d list=%d\n",
-            (int)ring_i,(int)mem_i,(int)scratch_i,(int)list_i);
+            ring_n,mem_n,scratch_n,list_n);
         return 3;
     }
+    unsigned ring_i=(unsigned)ring_n, mem_i=(unsigned)mem_n;
+    unsigned scratch_i=(unsigned)scratch_n, list_i=(unsigned)list_n;
     unsigned idxs[4]={ring_i,mem_i,scratch_i,list_i};
+    for(unsigned i=0;i<4;i++) {
+        const struct ggd_allocation *al=&devPool.allocations[idxs[i]];
+        if(al->offset/GGD_CHUNK != (al->offset+al->bytes-1)/GGD_CHUNK) {
+            IOLog("DIVO GPU HFI: cp alloc %u crosses chunk off=%#x bytes=%#x\n",
+                i,al->offset,al->bytes);
+            return 3;
+        }
+    }
     for(unsigned i=0;i<4;i++) {
         int code=mapDevAllocation(idxs[i]);
         if(code){IOLog("DIVO GPU HFI: cp map %u failed code=%d\n",i,code);return 3;}
