@@ -1028,6 +1028,58 @@ void DivoGPU::hfiCommand(unsigned requests)
                 e,ack,status,gfx,rpmh,ctrl);
         }
     }
+    if(requests&GGT_HFI_GX) {
+        if(!manualMemoryPinned || !gmuActive || !smmuActive) {
+            IOLog("DIVO GPU HFI: gx rejected reason=not-active pin=%u gmu=%u smmu=%u\n",
+                manualMemoryPinned,gmuActive,smmuActive);
+        } else {
+            /* HFI stage 15 (method borrowed from Ace 5): lowest stock
+             * operating point vote (id 30) then request GX power through
+             * the GMU out-of-band doorbell (0x1f994 bit30), wait for the
+             * ack (0x1f992 bit31) and clear it (0x1f991 bit31). */
+            uint32_t m[4];
+            hfiSequence=(hfiSequence+1)&4095;if(!hfiSequence)hfiSequence=1;
+            m[0]=(hfiSequence<<20)|(4u<<8)|30u;m[1]=1;m[2]=1;m[3]=1;
+            int e=ggh_send(&io,m,4);
+            if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+            int ack=0;uint32_t status=0xffffffffu;
+            for(unsigned w=0;w<40000 && !ack && !e;w++) {
+                uint32_t r[256];unsigned rn=0;
+                if(!ggh_receive(&io,1,r,256,&rn)) {
+                    if(rn>=3 && r[0] && (r[0]&255)==20u && ((r[0]>>16)&15)==0 && hfiAllocReady) {
+                        uint32_t rep[GGA_HDR_WORDS];unsigned repn=0;
+                        int g=gga_handle(&hfiAllocOps,&hfiPump.alloc,r,rn,rep,GGA_HDR_WORDS,&repn);
+                        int se=(g==GGA_OK)?ggh_send(&io,rep,repn):-1;
+                        if(!se){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+                        IOLog("DIVO GPU HFI: alloc req step=vote kind=%u flags=%#x bytes=%u handle=%u -> gga=%d send=%d\n",
+                            rn>5?r[5]:0,rn>4?r[4]:0,rn>9?r[9]:0,rn>8?r[8]:0,g,se);
+                        continue;
+                    }
+                    if(rn>=3 && r[0] && (r[0]&255)==30u && ((r[0]>>16)&15)==1 &&
+                       (r[1]&~(1u<<19))==m[0]) {
+                        unsigned si=(rn>=4)?3:2;status=r[si];ack=1;break;
+                    }
+                    IOLog("DIVO GPU HFI: gx raw n=%u w0=%#x w1=%#x w2=%#x w3=%#x\n",
+                        rn,r[0],rn>1?r[1]:0,rn>2?r[2]:0,rn>3?r[3]:0);
+                }
+                IODelay(100);
+            }
+            IOLog("DIVO GPU HFI: gx vote id=30 code=%d ack=%d status=%#x\n",e,ack,status);
+            if(!e && ack && !status) {
+                uint32_t v=0;
+                gmuWriteWord(this,0x1f994,1u<<30);gmuBarrierFn(this);
+                int ok=0;
+                for(unsigned i=0;i<2000;i++){gmuReadWord(this,0x1f992,&v);if(v&(1u<<31)){ok=1;break;}IODelay(10);}
+                uint32_t ack1=0;gmuReadWord(this,0x1f992,&ack1);
+                gmuWriteWord(this,0x1f991,1u<<31);gmuBarrierFn(this);
+                uint32_t gfx=0xffffffffu,ack2=0;
+                gmuReadWord(this,0x1f8d0,&gfx);gmuReadWord(this,0x1f992,&ack2);
+                uint32_t rbbm=platformRead(0x3d00840),rbbm3=platformRead(0x3d0084c);
+                IOLog("DIVO GPU HFI: gx oob ack=%d raw=%#x gfx_clk=%#x rbbm_status=%#x rbbm_status3=%#x after=%#x\n",
+                    ok,ack1,gfx,rbbm,rbbm3,ack2);
+            }
+        }
+    }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;
         for(unsigned q=1;q<=2;++q)for(unsigned packet=0;packet<8;++packet) {
