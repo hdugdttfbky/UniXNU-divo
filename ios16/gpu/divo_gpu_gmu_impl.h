@@ -710,20 +710,6 @@ int DivoGPU::gpuHfiCp()
       if(gmuReadWord(this,0x1f8d0,&gfx)==0)
           IOLog("DIVO GPU HFI: cp pre gfx_clk=%#x (expect bits0-1=0 when GX is powered)\n",gfx);
       else IOLog("DIVO GPU HFI: cp pre gfx_clk unreadable\n"); }
-    /* --- 1. GX register configuration -------------------------------------- */
-    IOLog("DIVO GPU HFI: cp step1 gxconfig start\n");
-    for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)
-        gguGxWrite(gguGxPairs[i].reg,gguGxPairs[i].value);
-    IOLog("DIVO GPU HFI: cp step1 pairs done\n");
-    { uint32_t v=gguGxRead(0x8e28u); gguGxWrite(0x8e28u,v|(1u<<19)); }
-    IOLog("DIVO GPU HFI: cp step1 rmw 8e28 done\n");
-    { uint32_t v=gguGxRead(0x3c00u); gguGxWrite(0x3c00u,(v&~(7u<<29))|(1u<<29)); }
-    IOLog("DIVO GPU HFI: cp step1 rmw 3c00 done\n");
-    for(unsigned i=0;i<48u;i++) {
-        const uint32_t *pr=gguGxProtected[i];
-        gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
-    }
-    IOLog("DIVO GPU HFI: cp step1 protect done\n");
     /* --- 2. Allocate ring/memptrs/scratch/list from the dev pool -----------
      * Keep the CGC global sequence until after every page-table publication
      * and TLBI (step 6): our dynamic mapDevAllocation calls issue SMMU TLB
@@ -779,26 +765,6 @@ int DivoGPU::gpuHfiCp()
     volatile uint32_t *mp=(volatile uint32_t *)devPointer(mem_off);
     volatile uint32_t *sc=(volatile uint32_t *)devPointer(scratch_off);
     if(!list || !ring || !mp || !sc)return 4;
-    /* --- 4. IFPC / preemption register list page --------------------------- */
-    for(unsigned zi=0;zi<0x1000u/4u;zi++)list[zi]=0;
-    list[3]=(uint32_t)(sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]))|
-        ((uint32_t)(sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]))<<8);
-    { unsigned at=4;
-      for(unsigned i=0;i<sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]);++i) {
-        list[at++]=gguGxIfpc[i];list[at++]=gguGxRead(gguGxIfpc[i]);
-      }
-      for(unsigned i=0;i<sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]);++i) {
-        list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(gguGxPreempt[i]);
-      } }
-    gguFlush(list,0x1000u);
-    IOLog("DIVO GPU HFI: cp step4 list done\n");
-    /* --- 4b. Load SQE ucode to the CPU (cacheable) dev region -------------
-     * The CP executes SQE instructions fetched from CP_SQE_INSTR_BASE_LO
-     * (0x61000000). Ace 5 loads gen70900_sqe.fw there (minus its 4-byte
-     * version dword). Our firmware pack carries the same asset: put it in the
-     * cached pool region that starts at GGD_BASE (0x61000000) and map it GPU
-     * executable via the dev-command asset path. The pack lives on the heap:
-     * its SHA-256 validation is too heavy for the 16 KiB kernel stack. */
     IOLog("DIVO GPU HFI: cp step4b sqe start\n");
     { struct gg_pack *sqepack=(struct gg_pack *)IOMalloc(sizeof(*sqepack));
       bool have=sqepack && firmwareMap && firmwareMemory &&
@@ -827,6 +793,33 @@ int DivoGPU::gpuHfiCp()
       }
       if(sqepack)IOFree(sqepack,sizeof(*sqepack));
     }
+    /* --- 1. GX register configuration -------------------------------------- */
+    IOLog("DIVO GPU HFI: cp step1 gxconfig start\n");
+    for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)
+        gguGxWrite(gguGxPairs[i].reg,gguGxPairs[i].value);
+    IOLog("DIVO GPU HFI: cp step1 pairs done\n");
+    { uint32_t v=gguGxRead(0x8e28u); gguGxWrite(0x8e28u,v|(1u<<19)); }
+    IOLog("DIVO GPU HFI: cp step1 rmw 8e28 done\n");
+    { uint32_t v=gguGxRead(0x3c00u); gguGxWrite(0x3c00u,(v&~(7u<<29))|(1u<<29)); }
+    IOLog("DIVO GPU HFI: cp step1 rmw 3c00 done\n");
+    for(unsigned i=0;i<48u;i++) {
+        const uint32_t *pr=gguGxProtected[i];
+        gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
+    }
+    IOLog("DIVO GPU HFI: cp step1 protect done\n");
+    /* --- 4. IFPC / preemption register list page --------------------------- */
+    for(unsigned zi=0;zi<0x1000u/4u;zi++)list[zi]=0;
+    list[3]=(uint32_t)(sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]))|
+        ((uint32_t)(sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]))<<8);
+    { unsigned at=4;
+      for(unsigned i=0;i<sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]);++i) {
+        list[at++]=gguGxIfpc[i];list[at++]=gguGxRead(gguGxIfpc[i]);
+      }
+      for(unsigned i=0;i<sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]);++i) {
+        list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(gguGxPreempt[i]);
+      } }
+    gguFlush(list,0x1000u);
+    IOLog("DIVO GPU HFI: cp step4 list done\n");
     IOLog("DIVO GPU HFI: cp step5 regs start\n");
     /* --- 5. SQE instruction base and CP ring register block ---------------- */
     gguGxWrite(0x830u,0x61000000u); gguGxWrite(0x831u,0u);
