@@ -852,6 +852,76 @@ void DivoGPU::hfiCommand(unsigned requests)
         }
         if(!e) IOLog("DIVO GPU HFI: intr_info_done=1\n");
     }
+    if(requests&GGT_HFI_TABLES) {
+        if(!manualMemoryPinned || !gmuActive || !smmuActive) {
+            IOLog("DIVO GPU HFI: tables rejected reason=not-active pin=%u gmu=%u smmu=%u\n",
+                manualMemoryPinned,gmuActive,smmuActive);
+        } else {
+            /* HFI stage 12 (borrowed from Ace 5's performance/bandwidth table
+             * layout): send the perf table (id 15) and bandwidth table (id 3)
+             * to the GMU firmware and wait for each ACK. Table values are the
+             * vendor SM8650 PKG110 tables; the wire framing is our own HFI. */
+            static const uint32_t arc_mx[]={0,0x10,0x40,0x80,0xc0,0x100,0x140,0x180,0x1a0,0x1e0};
+            const uint32_t freq[]={0,231000,310000,366000,422000,500000,578000,
+                629000,680000,720000,770000,834000,903000};
+            const uint16_t gfx[]={0,0x34,0x38,0x3c,0x40,0x50,0x80,0x90,0xc0,0xe0,0x100,0x140,0x180};
+            uint32_t perf[52];unsigned pn=0;
+            perf[pn++]=0;perf[pn++]=0;perf[pn++]=1;perf[pn++]=13;perf[pn++]=3;
+            for(unsigned i=0;i<13;i++) {
+                uint32_t level=gfx[i],sec=0;
+                while(sec+1<sizeof(arc_mx)/sizeof(arc_mx[0]) && arc_mx[sec]<level) sec++;
+                perf[pn++]=(level<<16)|(sec<<8)|i;
+                perf[pn++]=0xffffffffu;
+                perf[pn++]=freq[i];
+            }
+            perf[pn++]=3;perf[pn++]=2;perf[pn++]=0;perf[pn++]=0;
+            { uint32_t l2=0x40;unsigned s2=0;while(s2+1<10 && arc_mx[s2]<l2)s2++;
+              perf[pn++]=(l2<<16)|(s2<<8)|2;perf[pn++]=260000; }
+            { uint32_t l3=0x80;unsigned s3=0;while(s3+1<10 && arc_mx[s3]<l3)s3++;
+              perf[pn++]=(l3<<16)|(s3<<8)|3;perf[pn++]=625000; }
+            const uint32_t ddr[]={0,0x209a8e,0x2dc6c0,0x5caf6a,0x65ce03,0x7cb163,
+                0xa3140c,0xbdf5c2,0xdbb3e5,0xfbc520};
+            uint32_t bw[160]={0,10,1,3,1,7};
+            uint32_t bwv;
+            bwv=0x50030u; bw[6]=bwv;
+            bw[12]=0x40000000u; /* bandwidth 0, unit 140000, width 4, VCD 5 */
+            { uint64_t v=(((uint64_t)100*4)/4)*1000/140000; if(!v)v=1;
+              bw[18]=0x40000000u|(v?0x20000000u:0)|((uint32_t)v<<14)|(uint32_t)v; }
+            bw[24]=0x50004u;bw[25]=0x50000u;bw[26]=0x50068u;
+            for(unsigned i=0;i<10;i++) {
+                uint64_t v=(((uint64_t)ddr[i]*64)/16)*1000/4800000; if(ddr[i]&&!v)v=1; if(v>0x3fff)v=0x3fff;
+                bw[32+8*i]=0x40000000u|(v?0x20000000u:0)|((uint32_t)v<<14)|(uint32_t)v;
+                v=(((uint64_t)ddr[i]*16)/4)*1000/4700000; if(ddr[i]&&!v)v=1; if(v>0x3fff)v=0x3fff;
+                bw[33+8*i]=0x40000000u|(v?0x20000000u:0)|((uint32_t)v<<14)|(uint32_t)v;
+                bw[34+8*i]=0x40000000u|(i?0x20000000u:0)|(ddr[i]>=10944000u?4u:0u);
+            }
+            /* Send one table and wait for its ACK (type=1, echo header, status). */
+            struct { const uint32_t *words; unsigned n; unsigned id; const char *name; } tables[2]={
+                {perf,pn,15,"perf"},{bw,160,3,"bw"} };
+            for(unsigned t=0;t<2;t++) {
+                uint32_t m[255];
+                hfiSequence=(hfiSequence+1)&4095;if(!hfiSequence)hfiSequence=1;
+                m[0]=(hfiSequence<<20)|(tables[t].n<<8)|tables[t].id;
+                for(unsigned i=1;i<tables[t].n;i++)m[i]=tables[t].words[i];
+                int e=ggh_send(&io,m,tables[t].n);
+                if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+                int ack=0;uint32_t status=0xffffffffu;
+                if(!e) for(unsigned w=0;w<5000;w++) {
+                    uint32_t r[256];unsigned rn=0;
+                    if(!ggh_receive(&io,1,r,256,&rn)) {
+                        if(rn>=3 && (r[0]&255)==tables[t].n && ((r[0]>>16)&15)==1 &&
+                           (r[1]&~(1u<<19))==m[0]) {
+                            unsigned si=(rn>=4)?3:2;status=r[si];ack=1;break;
+                        }
+                    }
+                    IODelay(100);
+                }
+                IOLog("DIVO GPU HFI: tables send id=%u words=%u code=%d ack=%d status=%#x\n",
+                    tables[t].id,tables[t].n,e,ack,status);
+                if(e||!ack||status) break;
+            }
+        }
+    }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;
         for(unsigned q=1;q<=2;++q)for(unsigned packet=0;packet<8;++packet) {
