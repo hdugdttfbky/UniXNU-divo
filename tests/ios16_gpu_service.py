@@ -69,6 +69,7 @@ static void IOLockSleep(IOLock *p,void *,int) {
     p->wake.wait(lock);lock.release();
 }
 static void IOSleep(unsigned){std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+static void IODelay(unsigned us){if(us)std::this_thread::sleep_for(std::chrono::microseconds(us));}
 #define THREAD_UNINT 0
 using wait_result_t=int;
 static void *current_thread(){return nullptr;}
