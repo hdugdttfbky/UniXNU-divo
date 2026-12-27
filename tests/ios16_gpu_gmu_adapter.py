@@ -30,6 +30,7 @@ struct IOBufferMemoryDescriptor {
 struct IOMemoryDescriptor {
     static IOMemoryDescriptor *withPhysicalAddress(uint64_t, uint64_t, uint32_t);
     IOMemoryMap *map(IOOptionBits);
+    IOByteCount getLength();
 };
 void IODelay(unsigned);
 void *IOMalloc(size_t);
@@ -63,6 +64,7 @@ struct DivoGPU {
     IOMemoryMap *rsccMap, *pdcMap;
     bool gmuAuxMapped;
     IOMemoryMap *firmwareMap;
+    IOMemoryDescriptor *firmwareMemory;
     IOBufferMemoryDescriptor *allocations[GG_FW_MAX_BLOCKS];
     unsigned gmuLoadCalls, gmuStartCalls, smmuAsid, smmuBank, smmuSlot;
     bool gmuEnsureWindow();
@@ -106,6 +108,8 @@ struct DivoGPU {
     int gpuClkScmGpuInit();
     int gpuClkCommand();
     int gpuHfiCp();
+    void devCommand(const uint32_t *);
+    bool devUcode[128];
     uint32_t gguGxRead(uint32_t);
     bool gguGxWrite(uint32_t, uint32_t);
     bool gguGxPoll(uint32_t, uint32_t, uint32_t, unsigned);

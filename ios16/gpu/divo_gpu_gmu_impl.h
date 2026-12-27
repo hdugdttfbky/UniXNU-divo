@@ -766,6 +766,37 @@ int DivoGPU::gpuHfiCp()
         list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(gguGxPreempt[i]);
       } }
     __asm__ volatile("dsb sy" ::: "memory");
+    /* --- 4b. Load SQE ucode to the CPU (cacheable) dev region -------------
+     * The CP executes SQE instructions fetched from CP_SQE_INSTR_BASE_LO
+     * (0x61000000). Ace 5 loads gen70900_sqe.fw there (minus its 4-byte
+     * version dword). Our firmware pack carries the same asset: put it in the
+     * cached pool region that starts at GGD_BASE (0x61000000) and map it GPU
+     * executable via the dev-command asset path. */
+    { struct gg_pack sqepack;
+      if(firmwareMap && firmwareMemory &&
+         gg_pack_open((const void *)firmwareMap->getVirtualAddress(),
+                      firmwareMemory->getLength(),&sqepack) &&
+         sqepack.asset[GG_ASSET_SQE].size>4) {
+          uint32_t need=(uint32_t)sqepack.asset[GG_ASSET_SQE].size;
+          IOLog("DIVO GPU HFI: cp sqe asset bytes=%u\n",need);
+          int sqe_n=ggd_alloc(&devPool,need,4096,0x81u,0);
+          if(sqe_n<0) {
+              IOLog("DIVO GPU HFI: cp sqe alloc failed n=%d\n",sqe_n);
+          } else {
+              unsigned sqe_i=(unsigned)sqe_n;
+              if(devPool.allocations[sqe_i].offset!=0)
+                  IOLog("DIVO GPU HFI: cp sqe not at 0x61000000 off=%#x\n",
+                      devPool.allocations[sqe_i].offset);
+              uint32_t args[6]={0u,7u,GG_ASSET_SQE,devPool.allocations[sqe_i].offset,0u,0u};
+              devCommand(args);
+              IOLog("DIVO GPU HFI: cp sqe loaded off=%#x bytes=%#x ucode=%u\n",
+                  devPool.allocations[sqe_i].offset,devPool.allocations[sqe_i].bytes,
+                  devUcode[sqe_i]?1u:0u);
+          }
+      } else {
+          IOLog("DIVO GPU HFI: cp firmware pack unavailable; SQE not loaded\n");
+      }
+    }
     /* --- 5. SQE instruction base and CP ring register block ---------------- */
     gguGxWrite(0x830u,0x61000000u); gguGxWrite(0x831u,0u);
     { const uint32_t regs[7][2]={{0x800u,ring_iova},{0x801u,0},{0x802u,0x20cu},
