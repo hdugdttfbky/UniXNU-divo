@@ -213,6 +213,7 @@ public:
     int gmuDoorCommand(){return 1;} /* IOKit + GMU window absent */
     int gpuClkCommand(){return 1;} /* IOKit + GPUCC window absent */
     int gpuHfiCp(){return 1;} /* IOKit + GX ring absent */
+    int devDiag(uint32_t,uint32_t,uint32_t,uint32_t){return 1;} /* no dev window */
     int gmuCommand(unsigned){return 1;} /* IOKit + SID5 prerequisites absent */
     /* Resident SMMU glue: the report/stop/worker calls are checked as
      * no-ops here; the real adapter lives in divo_gpu_smmu_impl.h and the

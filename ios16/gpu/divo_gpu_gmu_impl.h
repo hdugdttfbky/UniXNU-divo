@@ -711,15 +711,21 @@ int DivoGPU::gpuHfiCp()
           IOLog("DIVO GPU HFI: cp pre gfx_clk=%#x (expect bits0-1=0 when GX is powered)\n",gfx);
       else IOLog("DIVO GPU HFI: cp pre gfx_clk unreadable\n"); }
     /* --- 1. GX register configuration -------------------------------------- */
+    IOLog("DIVO GPU HFI: cp step1 gxconfig start\n");
     for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)
         gguGxWrite(gguGxPairs[i].reg,gguGxPairs[i].value);
+    IOLog("DIVO GPU HFI: cp step1 pairs done\n");
     { uint32_t v=gguGxRead(0x8e28u); gguGxWrite(0x8e28u,v|(1u<<19)); }
+    IOLog("DIVO GPU HFI: cp step1 rmw 8e28 done\n");
     { uint32_t v=gguGxRead(0x3c00u); gguGxWrite(0x3c00u,(v&~(7u<<29))|(1u<<29)); }
+    IOLog("DIVO GPU HFI: cp step1 rmw 3c00 done\n");
     for(unsigned i=0;i<48u;i++) {
         const uint32_t *pr=gguGxProtected[i];
         gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
     }
+    IOLog("DIVO GPU HFI: cp step1 protect done\n");
     /* --- 2. Clock-gating controller global sequence ------------------------ */
+    IOLog("DIVO GPU HFI: cp step2 cgc start\n");
     gguGxWrite(0x000adu,1u);
     gguGxWrite(0x0011eu,1u);
     gguGxWrite(0x0011fu,1u);
@@ -728,6 +734,12 @@ int DivoGPU::gpuHfiCp()
     IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
     if(!p2s)return 2;
     /* --- 3. Allocate ring/memptrs/scratch/list from the dev pool ----------- */
+    IOLog("DIVO GPU HFI: cp step3 alloc start count=%u\n",devPool.count);
+    { struct gg_pack *chk=(struct gg_pack *)IOMalloc(sizeof(*chk));
+      int ok=chk && firmwareMap && firmwareMemory && gg_pack_open((const void *)firmwareMap->getVirtualAddress(),firmwareMemory->getLength(),chk);
+      IOLog("DIVO GPU HFI: cp packcheck=%d chk=%p sqe=%lu fwmap=%p\n",ok,(void *)chk,
+          (unsigned long)(chk?chk->asset[GG_ASSET_SQE].size:(size_t)0),(void *)firmwareMap);
+      if(chk)IOFree(chk,sizeof(*chk)); }
     int ring_n=ggd_alloc(&devPool,GGU_CP_RING_BYTES,4096,0x33f,0);
     int mem_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
     int scratch_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
@@ -749,9 +761,11 @@ int DivoGPU::gpuHfiCp()
         }
     }
     for(unsigned i=0;i<4;i++) {
+        IOLog("DIVO GPU HFI: cp step3 map %u idx=%u\n",i,idxs[i]);
         int code=mapDevAllocation(idxs[i]);
         if(code){IOLog("DIVO GPU HFI: cp map %u failed code=%d\n",i,code);return 3;}
     }
+    IOLog("DIVO GPU HFI: cp step3 mapped\n");
     uint32_t ring_off=devPool.allocations[ring_i].offset, mem_off=devPool.allocations[mem_i].offset;
     uint32_t scratch_off=devPool.allocations[scratch_i].offset, list_off=devPool.allocations[list_i].offset;
     uint32_t ring_iova=GGD_IOVA(ring_off), mem_iova=GGD_IOVA(mem_off);
@@ -775,18 +789,22 @@ int DivoGPU::gpuHfiCp()
         list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(gguGxPreempt[i]);
       } }
     gguFlush(list,0x1000u);
+    IOLog("DIVO GPU HFI: cp step4 list done\n");
     /* --- 4b. Load SQE ucode to the CPU (cacheable) dev region -------------
      * The CP executes SQE instructions fetched from CP_SQE_INSTR_BASE_LO
      * (0x61000000). Ace 5 loads gen70900_sqe.fw there (minus its 4-byte
      * version dword). Our firmware pack carries the same asset: put it in the
      * cached pool region that starts at GGD_BASE (0x61000000) and map it GPU
-     * executable via the dev-command asset path. */
-    { struct gg_pack sqepack;
-      if(firmwareMap && firmwareMemory &&
+     * executable via the dev-command asset path. The pack lives on the heap:
+     * its SHA-256 validation is too heavy for the 16 KiB kernel stack. */
+    IOLog("DIVO GPU HFI: cp step4b sqe start\n");
+    { struct gg_pack *sqepack=(struct gg_pack *)IOMalloc(sizeof(*sqepack));
+      bool have=sqepack && firmwareMap && firmwareMemory &&
          gg_pack_open((const void *)firmwareMap->getVirtualAddress(),
-                      firmwareMemory->getLength(),&sqepack) &&
-         sqepack.asset[GG_ASSET_SQE].size>4) {
-          uint32_t need=(uint32_t)sqepack.asset[GG_ASSET_SQE].size;
+                      firmwareMemory->getLength(),sqepack) &&
+         sqepack->asset[GG_ASSET_SQE].size>4;
+      if(have) {
+          uint32_t need=(uint32_t)sqepack->asset[GG_ASSET_SQE].size;
           IOLog("DIVO GPU HFI: cp sqe asset bytes=%u\n",need);
           int sqe_n=ggd_alloc(&devPool,need,4096,0x81u,0);
           if(sqe_n<0) {
@@ -805,7 +823,9 @@ int DivoGPU::gpuHfiCp()
       } else {
           IOLog("DIVO GPU HFI: cp firmware pack unavailable; SQE not loaded\n");
       }
+      if(sqepack)IOFree(sqepack,sizeof(*sqepack));
     }
+    IOLog("DIVO GPU HFI: cp step5 regs start\n");
     /* --- 5. SQE instruction base and CP ring register block ---------------- */
     gguGxWrite(0x830u,0x61000000u); gguGxWrite(0x831u,0u);
     { const uint32_t regs[7][2]={{0x800u,ring_iova},{0x801u,0},{0x802u,0x20cu},

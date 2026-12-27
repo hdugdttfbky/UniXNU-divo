@@ -305,6 +305,7 @@ class DivoGPU : public IOService {
     bool gguGxPoll(uint32_t, uint32_t, uint32_t, unsigned);
     bool gguCpWaitFence(volatile uint32_t *, unsigned, uint32_t);
     bool gguCpIdle();
+    int devDiag(uint32_t,uint32_t,uint32_t,uint32_t);
     static int gmuHealthyFn(void *);
     struct ggp_report powerObservation;
     struct gpp_report firmwarePower;
