@@ -946,7 +946,7 @@ void DivoGPU::hfiCommand(unsigned requests)
                 if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
                 int ack=0;uint32_t status=0xffffffffu;
                 int raw=0;
-                if(!e) for(unsigned w=0;w<5000 && !ack && raw<4;w++) {
+                if(!e) for(unsigned w=0;w<40000 && !ack;w++) {
                     uint32_t r[256];unsigned rn=0;
                     if(!ggh_receive(&io,1,r,256,&rn)) {
                         /* F2H MEM_ALLOC (id 20, type 0): the firmware asks the
@@ -998,8 +998,8 @@ void DivoGPU::hfiCommand(unsigned requests)
             m[0]=(hfiSequence<<20)|(1u<<8)|10u;m[1]=m[2]=m[3]=0;
             int e=ggh_send(&io,m,1);
             if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
-            int ack=0;uint32_t status=0xffffffffu;
-            for(unsigned w=0;w<5000 && !ack;w++) {
+            int ack=0;uint32_t status=0xffffffffu;int raw=0;
+            for(unsigned w=0;w<40000 && !ack;w++) {
                 uint32_t r[256];unsigned rn=0;
                 if(!ggh_receive(&io,1,r,256,&rn)) {
                     if(rn>=3 && r[0] && (r[0]&255)==20u && ((r[0]>>16)&15)==0 && hfiAllocReady) {
@@ -1011,12 +1011,14 @@ void DivoGPU::hfiCommand(unsigned requests)
                             rn>5?r[5]:0,rn>4?r[4]:0,rn>9?r[9]:0,rn>8?r[8]:0,g,se);
                         continue;
                     }
-                    IOLog("DIVO GPU HFI: start raw n=%u w0=%#x w1=%#x w2=%#x w3=%#x\n",
-                        rn,r[0],rn>1?r[1]:0,rn>2?r[2]:0,rn>3?r[3]:0);
+                    if(raw<8) {
+                        IOLog("DIVO GPU HFI: start raw n=%u w0=%#x w1=%#x w2=%#x w3=%#x\n",
+                            rn,r[0],rn>1?r[1]:0,rn>2?r[2]:0,rn>3?r[3]:0);
+                        ++raw;
+                    }
                     if(rn>=3 && r[0] && ((r[0]>>16)&15)==1 && (r[1]&~(1u<<19))==m[0]) {
                         status=r[(rn>=4)?3:2];ack=1;
                     }
-                    break;
                 }
                 IODelay(100);
             }
