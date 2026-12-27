@@ -755,7 +755,7 @@ int DivoGPU::gpuHfiCp()
     volatile uint32_t *sc=(volatile uint32_t *)devPointer(scratch_off);
     if(!list || !ring || !mp || !sc)return 4;
     /* --- 4. IFPC / preemption register list page --------------------------- */
-    bzero(list,0x1000u);
+    for(unsigned zi=0;zi<0x1000u/4u;zi++)list[zi]=0;
     list[3]=(uint32_t)(sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]))|
         ((uint32_t)(sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]))<<8);
     { unsigned at=4;
@@ -783,7 +783,7 @@ int DivoGPU::gpuHfiCp()
             gguGxRead(this,0x806u),gguGxRead(this,0x807u),mp[1],sc[0]);
         return 5;
     }
-    bzero(ring,GGU_CP_RING_BYTES);
+    for(unsigned zi=0;zi<GGU_CP_RING_BYTES/4u;zi++)ring[zi]=0;
     {
       const uint32_t init[]={gguPm4(0x17,1),1u<<27,gguPm4(0x48,7),
           0x94bu,3u,0x20000000u,2u,list_iova,0u,1u<<31};
