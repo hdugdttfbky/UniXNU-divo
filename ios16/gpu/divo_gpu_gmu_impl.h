@@ -831,11 +831,16 @@ int DivoGPU::gpuHfiCp()
         ((uint32_t)(sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]))<<8);
     { unsigned at=4;
       for(unsigned i=0;i<sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]);++i) {
-        list[at++]=gguGxIfpc[i];list[at++]=gguGxRead(gguGxIfpc[i]);
+        uint32_t r=gguGxIfpc[i];
+        IOLog("DIVO GPU HFI: cp step4 ifpc %u reg=%#x\n",i,r);
+        list[at++]=r;list[at++]=gguGxRead(r);
       }
       for(unsigned i=0;i<sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]);++i) {
-        list[at++]=gguGxPreempt[i];list[at++]=gguGxRead(gguGxPreempt[i]);
+        uint32_t r=gguGxPreempt[i];
+        IOLog("DIVO GPU HFI: cp step4 preempt %u reg=%#x\n",i,r);
+        list[at++]=r;list[at++]=gguGxRead(r);
       } }
+    IOLog("DIVO GPU HFI: cp step4 flush start\n");
     gguFlush(list,0x1000u);
     IOLog("DIVO GPU HFI: cp step4 list done\n");
     IOLog("DIVO GPU HFI: cp step5 regs start\n");
