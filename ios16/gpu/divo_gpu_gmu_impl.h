@@ -65,7 +65,7 @@ int DivoGPU::gmuLoadPdcRsc()
     /* RSC: gate + sleep sequencer words, exactly the Ace5 table. */
     static const uint32_t words[16]={0xb,0xe,0xd,0x10,0xf,0x12,0x11,0x100,8,9,10,
         0x154,0x155,0x156,0x157,0x158};
-    static const uint32_t values[16]={1,0,0,0,0,0x80000021u,0,0,0x4520,0x4514,0x4510,
+    static const uint32_t values[16]={1,0,0,0,0,0x80000021u,0,0,0x4520,0x4510,0x4514,
         0xeaaae5a0u,0xe1a1ebabu,0xa2e0a581u,0xecac82e2u,0x0020edadu};
     uint32_t status=rsc[0x10/4];
     gmuAuxWrite(0,0x10/4,1u<<24); /* RSC_STATUS0 |= 1<<24 (disable SDE clock gating) */
@@ -76,11 +76,13 @@ int DivoGPU::gmuLoadPdcRsc()
         status,rsc[0x10/4],pdc[0x1140],pdc[0x1148]);
     if(status&(1u<<16)) {
         IOLog("DIVO GPU GMU: rsc retained sleep -> wake handshake\n");
-        gmuWriteWord(this,0x26c1c,2);
+        /* Ace5 a750_wr(gmu,0x26c1c,2) / poll gmu 0x26c20: byte offsets from
+         * the GMU base 0x3d68000 -> our word indexes 0x23b07/0x23b08. */
+        gmuWriteWord(this,0x23b07,2);
         bool a=false,b=false;
-        for(unsigned i=0;i<1000;i++){uint32_t v=0;gmuReadWord(this,0x26c20,&v);if((v&2u)==2u){a=true;break;}IODelay(10);}
+        for(unsigned i=0;i<1000;i++){uint32_t v=0;gmuReadWord(this,0x23b08,&v);if((v&2u)==2u){a=true;break;}IODelay(10);}
         for(unsigned i=0;i<1000;i++){if(rsc[0x404/4]==0xffffffffu){b=true;break;}IODelay(10);}
-        gmuWriteWord(this,0x26c1c,0);
+        gmuWriteWord(this,0x23b07,0);
         IOLog("DIVO GPU GMU: rsc wake ack=%d rsc0x404=%#x status=%#x\n",(a&&b)?1:0,rsc[0x404/4],rsc[0x10/4]);
         if(!a||!b)return 5;
     }
@@ -206,24 +208,12 @@ int DivoGPU::gmuConfigureFn(void *cookie)
      * platformWrite. */
     self->platformWrite(0x3d0f114u,0);
     __asm__ volatile("dsb ish" ::: "memory");
-    /* Ace5 giulia_gmu_start.h: the 17 CM3/AHB config words written before
-     * releasing the CM3 reset (same order as the reference). Without them the
-     * GMU firmware comes up (FW ready/HFI ok) but the RPMh power votes and
-     * the GX power-up path wedge after OOB. */
-    {
-        static const uint32_t off[17]={0x163c4,0x163c0,0x16070,0x16004,0x16614,0x16610,
-            0x26c44,0x160b4,0x16738,0x1673c,0x16734,0x1503c,0x15000,0x15004,0x1664c,0x26c18,0x16618};
-        static const uint32_t val[17]={1,1,0,2,0x60020000,1,0x80c808a0,0x4052,0,0x07090100,
-            0x6000200f,1,1,1,0xffffffff,0xffffffff,0};
-        for(unsigned i=0;i<17;++i) {
-            uint32_t back=0;
-            gmuWriteWord(self,off[i],val[i]);
-            gmuReadWord(self,off[i],&back);
-            if(i<8||i==11) IOLog("DIVO GPU GMU: cm3cfg %#x wrote=%#x back=%#x\n",off[i],val[i],back);
-        }
-        __asm__ volatile("dsb ish" ::: "memory");
-    }
-    /* Ace5: a750_power_prepare() runs before CM3 reset release. */
+    /* Ace5 giulia_gmu_start.h writes 17 CM3/AHB words (byte offsets from the
+     * GMU base 0x3d68000) before reset release; ggb_configure() below already
+     * covers the same register set with our own IOVAs (QTBL_ADDR/GENERAL_8/
+     * GENERAL_10 etc.), so we do NOT duplicate them here. The only extra
+     * pieces the reference adds are the RSC/PDC sleep-sequence + wake
+     * handshake (gmuLoadPdcRsc), called before CM3 reset release. */
     {
         int e=self->gmuLoadPdcRsc();
         IOLog("DIVO GPU GMU: pre-reset pdc_rsc result=%d\n",e);
