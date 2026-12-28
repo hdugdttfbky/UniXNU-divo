@@ -271,6 +271,7 @@ class DivoGPU : public IOService {
     bool smmuConfigure();
     void smmuStop();
     void smmuReport();
+    int smmuAttachSid1();
     static int smmuRead32(void *,size_t,uint32_t *);
     static int smmuRead64(void *,size_t,uint64_t *);
     static int smmuWrite32(void *,size_t,uint32_t);
@@ -1069,6 +1070,10 @@ void DivoGPU::hfiCommand(unsigned requests)
                     return;
                 }
             }
+            /* Ace5 stage 16 (a750_gx_prepare) attaches GPU SID1 to the same
+             * context bank as SID0 before GX power-on (host-ring mode). */
+            { int sid1=smmuAttachSid1();
+              IOLog("DIVO GPU HFI: gx smmu sid1 code=%d\n",sid1); }
             /* HFI stage 15 (method borrowed from Ace 5): lowest stock
              * operating point vote (id 30) then request GX power through
              * the GMU out-of-band doorbell (0x1f994 bit30), wait for the

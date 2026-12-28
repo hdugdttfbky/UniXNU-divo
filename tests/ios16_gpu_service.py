@@ -226,6 +226,7 @@ public:
     bool smmuConfigure(){return smmuConfigured;}
     void smmuStop(){smmuActive=false;}
     void smmuReport(){}
+    int smmuAttachSid1(){return 0;}
     void reportStatus();void closeTerminal(unsigned);void stop(IOService *);
     static void worker(void *,wait_result_t);
 };

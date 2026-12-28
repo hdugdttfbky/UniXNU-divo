@@ -211,4 +211,40 @@ void DivoGPU::smmuReport()
         smmuGmuState.bank,smmuGmuState.slot,smmuGpuState.quarantined,smmuGmuState.quarantined);
 }
 
+/* Ace5 a750_gx_prepare() attaches SID1 to the same GPU context bank 0 when
+ * running the host-ring ("direct") path: "Linux sm8650.dtsi attaches SID0 and
+ * SID1 to the same GPU domain". Without this the second GPU master stream has
+ * no SMR route; with global fault-on-unmatched the GX engine faults once it
+ * starts issuing memory traffic (which we saw after OOB power-on). The GPU
+ * SID0 lives in slot GGS_GPU_SLOT (bank GGS_GPU_BANK); SID1 goes into the
+ * first free slot that is not our own and is currently invalid/faulting.
+ * Uses the same EXIDS-aware valid bits as the vendor stream code. */
+int DivoGPU::smmuAttachSid1()
+{
+    uint32_t id0=0,smr=0,s2cr=0;
+    if(!smmuActive || smmuRead32(this,0x20,&id0))return 1;
+    bool exids=((id0>>8)&1u)!=0;
+    unsigned slots=id0&255u;
+    unsigned slot=0xffffu;
+    for(unsigned i=0;i<slots && i<64u;i++) {
+        if(i==GGS_GPU_SLOT || i==GGS_GMU_SLOT)continue;
+        if(smmuRead32(this,0x800+4*i,&smr) || smmuRead32(this,0xc00+4*i,&s2cr))return 2;
+        bool live=exids ? (s2cr&(1u<<10))!=0 : (smr&0x80000000u)!=0;
+        if(!live && (s2cr&~((uint32_t)(exids?1u<<10:0))) == (2u<<16)) { slot=i; break; }
+    }
+    if(slot==0xffffu)return 3;
+    uint32_t smr_val=(uint32_t)(exids?0u:0x80000000u)|1u; /* SID1 */
+    uint32_t s2cr_val=(uint32_t)GGS_GPU_BANK|(uint32_t)(exids?1u<<10:0);
+    /* Vendor order: S2CR first (bank), then SMR publishes the SID match. */
+    if(smmuWrite32(this,0xc00+4*slot,s2cr_val))return 4;
+    __asm__ volatile("dsb ish" ::: "memory");
+    if(smmuWrite32(this,0x800+4*slot,smr_val))return 5;
+    __asm__ volatile("dsb ish" ::: "memory");
+    uint32_t rsmr=0,rs2cr=0;
+    if(smmuRead32(this,0x800+4*slot,&rsmr) || smmuRead32(this,0xc00+4*slot,&rs2cr))return 6;
+    IOLog("DIVO GPU SMMU: sid1 slot=%u smr=%#x s2cr=%#x exids=%u bank=%u\n",
+        slot,rsmr,rs2cr,exids?1u:0u,(unsigned)GGS_GPU_BANK);
+    return (rsmr==smr_val && rs2cr==s2cr_val) ? 0 : 7;
+}
+
 #endif
