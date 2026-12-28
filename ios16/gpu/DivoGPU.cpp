@@ -1111,6 +1111,18 @@ void DivoGPU::hfiCommand(unsigned requests)
                 uint32_t rbbm=platformRead(0x3d00840),rbbm3=platformRead(0x3d0084c);
                 IOLog("DIVO GPU HFI: gx oob ack=%d raw=%#x gfx_clk=%#x rbbm_status=%#x rbbm_status3=%#x after=%#x\n",
                     ok,ack1,gfx,rbbm,rbbm3,ack2);
+                /* Run the CP register/ring sequence immediately after GX
+                 * power-on in this same command: leaving GX powered and idle
+                 * for tens of seconds (system display-power events happen in
+                 * between) has been followed by a wedged GMU-window read on
+                 * the next command. The CP page tables/SQE are already
+                 * prepared (cp.prep ran before the vote), so this path does no
+                 * SMMU syncs. */
+                if(ok && cpPrepDone) {
+                    IOLog("DIVO GPU HFI: gx cp followup\n");
+                    int r=gpuHfiCp();
+                    IOLog("DIVO GPU HFI: gx cp code=%d\n",r);
+                }
             }
         }
     }
