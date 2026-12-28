@@ -234,7 +234,7 @@ class DivoGPU : public IOService {
     struct gg_gmu_state gmuState;
     IOMemoryDescriptor *gmuMemory;
     IOMemoryMap *gmuMap;
-    IOMemoryDescriptor *rsccMemory,*pdcMemory,rscMemory;
+    IOMemoryDescriptor *rsccMemory,*pdcMemory,*rscMemory;
     IOMemoryMap *rsccMap,*pdcMap,*rscMap;
     IOMemoryDescriptor *gpuccMemory;
     IOMemoryMap *gpuccMap;
