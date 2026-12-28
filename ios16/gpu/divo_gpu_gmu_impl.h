@@ -18,7 +18,7 @@ enum { GGU_GMU_BASE=0x03d68000, GGU_GMU_BYTES=0x37000,
 /* RSCC (rscc window) and GPU PDC (gmu_pdc) are outside the GMU window and are
  * mapped separately for the vendor gen7_load_rsc_ucode/gen7_load_pdc_ucode
  * register sequence. */
-enum { GGU_RSCC_BASE=0x03d40000, GGU_RSCC_BYTES=0x10000,
+enum { GGU_RSCC_BASE=0x03d50000, GGU_RSCC_BYTES=0x10000,
        GGU_PDC_BASE=0x0b280000, GGU_PDC_BYTES=0x10000 };
 bool DivoGPU::gmuEnsureAuxWindows()
 {
@@ -48,35 +48,42 @@ bool DivoGPU::gmuAuxWrite(unsigned which,uint32_t word,uint32_t value)
     __asm__ volatile("dsb ish" ::: "memory");
     return true;
 }
-/* Vendor gen7_load_pdc_ucode() and gen7_load_rsc_ucode() (non-gen7.2 branch,
- * SM8650 is gen7-9): handshake the RSC sequencer with the CM3 sleep/wakeup
- * microcode and put the GPU PDC into auto-enable before HFI is brought up. */
+/* Ace5 a750_power_prepare() (giulia_gmu_power.h): RSC sleep sequencer +
+ * GPU PDC auto-enable + the RSC wake handshake. The reference warns that RSC
+ * keeps its sleep state across CX collapse / another RAM kernel, and that
+ * releasing CM3 without this handshake leaves RPMh requests stalled -- which
+ * matches our symptom: HFI works, then GX power-up (OOB) wedges the device. */
 int DivoGPU::gmuLoadPdcRsc()
 {
-    /* Runs inside gmu start: after reset release and before HFI_CTRL_INIT.
-     * gmuActive is only set after the whole start succeeds, so gate on the
-     * reset release state instead of gmuActive here. */
-    if(!gmuState.reset_released || !gmuState.fw_ready || gmuFaulted || !gmuEnsureAuxWindows())return 1;
-    /* gen7_load_pdc_ucode: GEN7_PDC_GPU_SEQ_START_ADDR=0x1148, ENABLE_PDC=0x1140 */
+    uint32_t *rsc,*pdc;
+    if(gmuFaulted || !gmuEnsureAuxWindows())return 1;
+    rsc=(uint32_t *)rsccMap->getVirtualAddress();
+    pdc=(uint32_t *)pdcMap->getVirtualAddress();
+    if(!rsc || !pdc)return 1;
+    /* PDC: SEQ_START_ADDR (byte 0x4520 = word 0x1148), ENABLE_PDC (0x4500 = word 0x1140). */
     if(!gmuAuxWrite(1,0x1148,0) || !gmuAuxWrite(1,0x1140,0x80000001u))return 2;
-    /* gen7_load_rsc_ucode: RSCC registers in vendor word offsets */
-    if(!gmuAuxWrite(0,0x00004,1u<<24) ||              /* GPU_RSCC_RSC_STATUS0_DRV0: disable SDE clock gating */
-       !gmuAuxWrite(0,0x0000b,1) ||                   /* RSCC_PDC_SLAVE_ID_DRV0 */
-       !gmuAuxWrite(0,0x0000e,0) || !gmuAuxWrite(0,0x0000d,0) || /* HIDDEN_TCS_CMD0 data/addr */
-       !gmuAuxWrite(0,0x00010,0) || !gmuAuxWrite(0,0x0000f,0) ||
-       !gmuAuxWrite(0,0x00012,0x80000000u) || !gmuAuxWrite(0,0x00011,0) ||
-       !gmuAuxWrite(0,0x00100,0) ||                   /* RSCC_OVERRIDE_START_ADDR */
-       !gmuAuxWrite(0,0x00008,0x4520) ||              /* PDC_SEQ_START_ADDR */
-       !gmuAuxWrite(0,0x00009,0x4510) ||              /* PDC_MATCH_VALUE_LO */
-       !gmuAuxWrite(0,0x0000a,0x4514)) return 3;      /* PDC_MATCH_VALUE_HI */
-    /* RSCC_SEQ_MEM_0_DRV0 = 0x180: RSC sleep/wakeup sequencer uCode */
-    static const uint32_t seq[5]={0xeaaae5a0u,0xe1a1ebabu,0xa2e0a581u,0xecac82e2u,0x0020edadu};
-    for(unsigned i=0;i<5;++i)
-        if(!gmuAuxWrite(0,0x00180+i,seq[i]))return 4;
-    IOLog("DIVO GPU GMU: pdc_rsc_loaded=1 rscc_word4=%#x pdc_1140=%#x pdc_1148=%#x\n",
-        *(volatile uint32_t *)((uintptr_t)rsccMap->getVirtualAddress()+0x10),
-        *(volatile uint32_t *)((uintptr_t)pdcMap->getVirtualAddress()+0x1140*4),
-        *(volatile uint32_t *)((uintptr_t)pdcMap->getVirtualAddress()+0x1148*4));
+    /* RSC: gate + sleep sequencer words, exactly the Ace5 table. */
+    static const uint32_t words[16]={0xb,0xe,0xd,0x10,0xf,0x12,0x11,0x100,8,9,10,
+        0x154,0x155,0x156,0x157,0x158};
+    static const uint32_t values[16]={1,0,0,0,0,0x80000021u,0,0,0x4520,0x4514,0x4510,
+        0xeaaae5a0u,0xe1a1ebabu,0xa2e0a581u,0xecac82e2u,0x0020edadu};
+    uint32_t status=rsc[0x10/4];
+    gmuAuxWrite(0,0x10/4,1u<<24); /* RSC_STATUS0 |= 1<<24 (disable SDE clock gating) */
+    for(unsigned i=0;i<16;i++) {
+        if(!gmuAuxWrite(0,words[i],values[i]))return 3;
+    }
+    IOLog("DIVO GPU GMU: rsc cfg status_before=%#x status_after=%#x pdc_1140=%#x pdc_1148=%#x\n",
+        status,rsc[0x10/4],pdc[0x1140],pdc[0x1148]);
+    if(status&(1u<<16)) {
+        IOLog("DIVO GPU GMU: rsc retained sleep -> wake handshake\n");
+        gmuWriteWord(this,0x26c1c,2);
+        bool a=false,b=false;
+        for(unsigned i=0;i<1000;i++){uint32_t v=0;gmuReadWord(this,0x26c20,&v);if((v&2u)==2u){a=true;break;}IODelay(10);}
+        for(unsigned i=0;i<1000;i++){if(rsc[0x404/4]==0xffffffffu){b=true;break;}IODelay(10);}
+        gmuWriteWord(this,0x26c1c,0);
+        IOLog("DIVO GPU GMU: rsc wake ack=%d rsc0x404=%#x status=%#x\n",(a&&b)?1:0,rsc[0x404/4],rsc[0x10/4]);
+        if(!a||!b)return 5;
+    }
     return 0;
 }
 
@@ -199,6 +206,29 @@ int DivoGPU::gmuConfigureFn(void *cookie)
      * platformWrite. */
     self->platformWrite(0x3d0f114u,0);
     __asm__ volatile("dsb ish" ::: "memory");
+    /* Ace5 giulia_gmu_start.h: the 17 CM3/AHB config words written before
+     * releasing the CM3 reset (same order as the reference). Without them the
+     * GMU firmware comes up (FW ready/HFI ok) but the RPMh power votes and
+     * the GX power-up path wedge after OOB. */
+    {
+        static const uint32_t off[17]={0x163c4,0x163c0,0x16070,0x16004,0x16614,0x16610,
+            0x26c44,0x160b4,0x16738,0x1673c,0x16734,0x1503c,0x15000,0x15004,0x1664c,0x26c18,0x16618};
+        static const uint32_t val[17]={1,1,0,2,0x60020000,1,0x80c808a0,0x4052,0,0x07090100,
+            0x6000200f,1,1,1,0xffffffff,0xffffffff,0};
+        for(unsigned i=0;i<17;++i) {
+            uint32_t back=0;
+            gmuWriteWord(self,off[i],val[i]);
+            gmuReadWord(self,off[i],&back);
+            if(i<8||i==11) IOLog("DIVO GPU GMU: cm3cfg %#x wrote=%#x back=%#x\n",off[i],val[i],back);
+        }
+        __asm__ volatile("dsb ish" ::: "memory");
+    }
+    /* Ace5: a750_power_prepare() runs before CM3 reset release. */
+    {
+        int e=self->gmuLoadPdcRsc();
+        IOLog("DIVO GPU GMU: pre-reset pdc_rsc result=%d\n",e);
+        if(e)return GGM_PREREQUISITE;
+    }
     ops=self->gmuOps();config=self->gmuConfigValues();
     return ggb_configure(&ops,&self->gmuState,&config);
 }
@@ -216,11 +246,10 @@ int DivoGPU::gmuHfiFn(void *cookie)
 int DivoGPU::gmuPdcRscFn(void *cookie)
 {
     DivoGPU *self=(DivoGPU *)cookie;
-    int e;
     if(!self)return GGM_ARGUMENT;
-    e=self->gmuLoadPdcRsc();
-    IOLog("DIVO GPU GMU: pdc_rsc stage=pre-hfi result=%d\n",e);
-    return e?GGM_PREREQUISITE:GGM_OK;
+    /* Already done before CM3 reset release in gmuConfigureFn(). */
+    IOLog("DIVO GPU GMU: pdc_rsc stage=pre-hfi result=0 (done pre-reset)\n");
+    return GGM_OK;
 }
 int DivoGPU::gmuHealthyFn(void *cookie)
 {

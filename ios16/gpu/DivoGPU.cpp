@@ -234,8 +234,8 @@ class DivoGPU : public IOService {
     struct gg_gmu_state gmuState;
     IOMemoryDescriptor *gmuMemory;
     IOMemoryMap *gmuMap;
-    IOMemoryDescriptor *rsccMemory,*pdcMemory;
-    IOMemoryMap *rsccMap,*pdcMap;
+    IOMemoryDescriptor *rsccMemory,*pdcMemory,rscMemory;
+    IOMemoryMap *rsccMap,*pdcMap,*rscMap;
     IOMemoryDescriptor *gpuccMemory;
     IOMemoryMap *gpuccMap;
     IOMemoryDescriptor *gccMemory;
@@ -373,7 +373,7 @@ bool DivoGPU::init(OSDictionary *dictionary)
     shareControl=NULL;shareControlCPU=NULL;shareControlPA=0;shareControlReady=false;
     bzero(&gmuState,sizeof(gmuState));
     gmuMemory=NULL;gmuMap=NULL;
-    rsccMemory=pdcMemory=NULL;rsccMap=pdcMap=NULL;gmuAuxMapped=false;
+    rsccMemory=pdcMemory=rscMemory=NULL;rsccMap=pdcMap=rscMap=NULL;gmuAuxMapped=false;
     gpuccMemory=gccMemory=NULL;gpuccMap=gccMap=NULL;
     gpuccMapped=gccMapped=clkPllOwned=false;
     bzero(clkPllSaved,sizeof(clkPllSaved));clkVoteSaved=clkGmuCfgSaved=clkHubCfgSaved=0;
@@ -1244,6 +1244,7 @@ void DivoGPU::releaseResources()
     OSSafeReleaseNULL(gmuMap); OSSafeReleaseNULL(gmuMemory);
     OSSafeReleaseNULL(rsccMap); OSSafeReleaseNULL(rsccMemory);
     OSSafeReleaseNULL(pdcMap); OSSafeReleaseNULL(pdcMemory);
+    OSSafeReleaseNULL(rscMap); OSSafeReleaseNULL(rscMemory);
     OSSafeReleaseNULL(gpuccMap); OSSafeReleaseNULL(gpuccMemory);
     OSSafeReleaseNULL(gccMap); OSSafeReleaseNULL(gccMemory);
     for (unsigned i=0;i<GG_FW_MAX_BLOCKS;++i) OSSafeReleaseNULL(allocations[i]);
