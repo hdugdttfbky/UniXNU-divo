@@ -1107,8 +1107,10 @@ void DivoGPU::hfiCommand(unsigned requests)
             if(!e && ack && !status) {
                 uint32_t v=0;
                 gmuWriteWord(this,0x1f994,1u<<30);gpuHfiBarrier(NULL);
+                IOLog("DIVO GPU HFI: gx oob request sent\n");
                 int ok=0;
                 for(unsigned i=0;i<2000;i++){gmuReadWord(this,0x1f992,&v);if(v&(1u<<31)){ok=1;break;}IODelay(10);}
+                IOLog("DIVO GPU HFI: gx oob poll ok=%d raw=%#x\n",ok,v);
                 uint32_t ack1=0;gmuReadWord(this,0x1f992,&ack1);
                 gmuWriteWord(this,0x1f991,1u<<31);gpuHfiBarrier(NULL);
                 uint32_t gfx=0xffffffffu,ack2=0;
