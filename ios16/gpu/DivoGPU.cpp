@@ -142,8 +142,10 @@ class DivoGPU : public IOService {
     bool devMappingsManaged;
     bool devUcode[GGD_MAX];
     int configureDevMappings();
+    int premapDevPool();
     int mapDevAllocation(unsigned,bool clearOnly=false);
     int mapDevAllocations(const unsigned *,unsigned);
+    bool devPoolPremapped;
     int syncDevMappings();
     int auditDevMappings();
     int syncSecureMappings();
@@ -355,7 +357,7 @@ bool DivoGPU::init(OSDictionary *dictionary)
     secureTables=scmMemory=zapMetadata=NULL;zapMemory=NULL;zapMap=NULL;
     secureRoot=scmPA=zapMetadataPA=0;platformEpoch=platformSnapshotSequence=0;
     platformPrepared=platformOwned=platformPoisoned=secureContextActive=zapAuthenticated=secureOwnershipReady=false;
-    devMappingsManaged=false;bzero(devUcode,sizeof(devUcode));
+    devMappingsManaged=false;devPoolPremapped=false;bzero(devUcode,sizeof(devUcode));
     bzero(devMemory,sizeof(devMemory));bzero(&devPool,sizeof(devPool));devPool.next=GGD_CACHE_BYTES;
     bzero(devPacket,sizeof(devPacket));bzero(devWritten,sizeof(devWritten));
     runtimeLock=NULL;workerRunning=stopping=terminalOwner=false;

@@ -139,7 +139,7 @@ public:
         if(ggi_owns(&gpuIpcOwner,GGI_GPU,this))gpuIpcOwner={};
         gpuFenceProvider={};}
     bool prepareDevMemory(ArmSmmu4KRange *,size_t *);bool prepareMemory(const gg_pack *);
-    int configureDevMappings();int mapDevAllocation(unsigned,bool clearOnly=false);int mapDevAllocations(const unsigned *,unsigned);
+    int configureDevMappings();int mapDevAllocation(unsigned,bool clearOnly=false);int mapDevAllocations(const unsigned *,unsigned);int premapDevPool();bool devPoolPremapped=false;
     int syncDevMappings();int auditDevMappings();
     uint8_t *devPointer(uint32_t);void devAllocation(unsigned);void devCommand(const uint32_t *);
     int devDiag(uint32_t,uint32_t,uint32_t,uint32_t){return 1;}

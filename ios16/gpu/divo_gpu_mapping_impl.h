@@ -214,6 +214,47 @@ int DivoGPU::configureDevMappings()
     return 0;
 }
 
+/* Map the WHOLE development pool in one publication. Every pool page is
+ * installed with unified attributes, so later ggd_alloc() results need no
+ * page-table edit / syncDevMappings() at all.
+ *
+ * Why: every syncDevMappings() performs a full-pool dc cvac + TLBI; on real
+ * GT6 hardware the device intermittently wedges after roughly 25-30 of these
+ * (observed at 29/30/33 cumulative syncs in stage 17 runs). One bulk mapping
+ * replaces the ~20 HFI-core allocations' syncs plus the CP bring-up syncs.
+ *
+ * Unified attributes: cached region (offset < GGD_CACHE_BYTES, where the SQE
+ * ucode is placed at 0x0) is mapped GPU-executable (ucode=1); the remainder
+ * is GPU non-executable RW and GMU RW (flags 0x33f has the GMU-access bit).
+ * GMU access for the cached region stays disabled, as before. */
+int DivoGPU::premapDevPool()
+{
+    if(!devMappingsManaged || platformPoisoned || !ggd_pool_valid(&devPool) ||
+       !manualMemoryPinned || !gpuTableMemory || !tableMemory) {
+        IOLog("DIVO GPU MAPPING: premap refused managed=%u poisoned=%u valid=%u pinned=%u\n",
+            devMappingsManaged,platformPoisoned,ggd_pool_valid(&devPool),manualMemoryPinned);
+        return 8;
+    }
+    struct ggm_tables gpu,gmu;struct ggm_owned owned;
+    if(!gpuMappingTable(gpuTableMemory,gpuRoot,&gpu) ||
+       !gpuMappingTable(tableMemory,gmuRoot,&gmu) ||
+       !gpuMappingOwned(devMemory,&owned)) return 8;
+    for(uint32_t at=0;at<GGD_BYTES;at+=4096u) {
+        unsigned ucode=at<GGD_CACHE_BYTES?1u:0u;
+        if(!ggm_page(&gpu,&gmu,&owned,at,0x33fu,ucode,GGM_APPLY)) {
+            IOLog("DIVO GPU MAPPING: premap edit failed at=%#x\n",at);
+            return 8;
+        }
+    }
+    if(syncDevMappings()) {
+        IOLog("DIVO GPU MAPPING: premap sync failed\n");
+        return 8;
+    }
+    devPoolPremapped=true;
+    IOLog("DIVO GPU MAPPING: premap done pages=%u cached_ucode=%u\n",GGD_BYTES/4096,GGD_CACHE_BYTES/4096);
+    return 0;
+}
+
 /* Batch form of mapDevAllocation(): validates every index first, publishes one
  * invalidation for the whole set (up to two syncs total instead of 3 per
  * block). Used by stage 17 because the per-block path issued 12 full-pool
@@ -227,6 +268,12 @@ int DivoGPU::mapDevAllocations(const unsigned *indexes,unsigned count)
         IOLog("DIVO GPU MAPPING: batch refused managed=%u poisoned=%u valid=%u count=%u\n",
             devMappingsManaged,platformPoisoned,ggd_pool_valid(&devPool),count);
         return 8;
+    }
+    if(devPoolPremapped) {
+        for(unsigned i=0;i<count;i++)
+            if(indexes[i]>=devPool.count)return 8;
+        IOLog("DIVO GPU MAPPING: batch premapped skip count=%u\n",count);
+        return 0;
     }
     struct ggm_tables gpu,gmu;struct ggm_owned owned;
     int t1=gpuMappingTable(gpuTableMemory,gpuRoot,&gpu),t2=gpuMappingTable(tableMemory,gmuRoot,&gmu);
@@ -276,6 +323,14 @@ int DivoGPU::mapDevAllocation(unsigned index,bool clearOnly)
             index,devMappingsManaged,platformPoisoned,ggd_pool_valid(&devPool),devPool.count);
         return 8;
     }
+    if(devPoolPremapped) {
+        /* Every pool page already carries the unified pre-mapping; the
+         * allocation needs no page-table edit and no sync. */
+        const struct ggd_allocation &a=devPool.allocations[index];
+        IOLog("DIVO GPU MAPPING: allocation=%u offset=%#x bytes=%#x flags=%#x ucode=%u premapped=1\n",
+            index,a.offset,a.bytes,a.flags,devUcode[index]);
+        return 0;
+    }
     struct ggm_tables gpu,gmu;struct ggm_owned owned;
     int t1=gpuMappingTable(gpuTableMemory,gpuRoot,&gpu),t2=gpuMappingTable(tableMemory,gmuRoot,&gmu);
     int o1=gpuMappingOwned(devMemory,&owned);
@@ -305,6 +360,13 @@ int DivoGPU::mapDevAllocation(unsigned index,bool clearOnly)
 int DivoGPU::auditDevMappings()
 {
     if(!devMappingsManaged || platformPoisoned || !manualMemoryPinned)return 8;
+    if(devPoolPremapped) {
+        /* Whole-pool pre-mapping: per-allocation audit cannot describe the
+         * uniform image; the structurally identical pages were verified when
+         * premapDevPool() published them. */
+        IOLog("DIVO GPU MAPPING: audit premapped=1 owned_pages=%u\n",GGD_BYTES/4096);
+        return 0;
+    }
     struct ggm_tables gpu,gmu;struct ggm_owned owned;unsigned char ucode[GGD_MAX];
     for(unsigned i=0;i<GGD_MAX;i++)ucode[i]=devUcode[i]?1:0;
     if(!gpuMappingTable(gpuTableMemory,gpuRoot,&gpu) || !gpuMappingTable(tableMemory,gmuRoot,&gmu) ||

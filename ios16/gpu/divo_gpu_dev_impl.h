@@ -147,7 +147,7 @@ void DivoGPU::devCommand(const uint32_t *v)
         }
         /* Revoke data access before modifying bytes that will become executable.
          * The descriptor remains pinned and is never reused on a failed change. */
-        if(ucode && devMappingsManaged) {
+        if(ucode && devMappingsManaged && !devPoolPremapped) {
             code=mapDevAllocation((unsigned)owner,true);
             if(code){platformPoisoned=true;break;}
         }
@@ -160,7 +160,7 @@ void DivoGPU::devCommand(const uint32_t *v)
         __asm__ volatile("dsb ish" ::: "memory");
         if(ucode) {
             devUcode[owner]=true;
-            if(devMappingsManaged) {
+            if(devMappingsManaged && !devPoolPremapped) {
                 code=mapDevAllocation((unsigned)owner);
                 if(code){platformPoisoned=true;break;}
             }

@@ -960,6 +960,10 @@ int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
         IOLog("DIVO GPU DIAG: step6 sqe loaded bytes=%#x ucode=%u\n",
             devPool.allocations[sqe_i].bytes,devUcode[sqe_i]?1u:0u);
         return 0; }
+    case 7: { /* whole-pool pre-mapping: one sync, then no page edits */
+        int code=premapDevPool();
+        IOLog("DIVO GPU DIAG: step7 premap code=%d premapped=%u\n",code,devPoolPremapped?1u:0u);
+        return code; }
     default:return 4;
     }
 }

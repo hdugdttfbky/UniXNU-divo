@@ -99,7 +99,7 @@ public:
     ArmSmmu4KConfig smmuGpuConfig={},smmuGmuConfig={};
     ArmSmmu4KResult smmuGpuTables={},smmuGmuTables={};
     struct ggd_pool devPool={};bool manualMemoryPinned=true;
-    bool devMappingsManaged=false,devUcode[GGD_MAX]={},platformPoisoned=false,fenceMapped=false;
+    bool devMappingsManaged=false,devPoolPremapped=false,devUcode[GGD_MAX]={},platformPoisoned=false,fenceMapped=false;
     int auditFenceMappings(){return 6;}
     // This allocation fixture never authorizes or invokes a Gunyah operation.
     int gunyahCommand(uint32_t,uint32_t,uint32_t,uint32_t){assert(false);return 6;}
@@ -121,6 +121,7 @@ public:
     int platformSnapshot(unsigned){return 6;}
     int mapDevAllocation(unsigned,bool=false){return 6;}
     int mapDevAllocations(const unsigned *,unsigned){return 6;}
+    int premapDevPool(){return 6;}
     uint32_t gguGxRead(uint32_t){return 0;}
     bool gguGxWrite(uint32_t,uint32_t){return false;}
     bool gguGxPoll(uint32_t,uint32_t,uint32_t,unsigned){return false;}
