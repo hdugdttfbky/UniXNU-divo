@@ -1076,8 +1076,11 @@ void DivoGPU::hfiCommand(unsigned requests)
             uint32_t m[4];
             hfiSequence=(hfiSequence+1)&4095;if(!hfiSequence)hfiSequence=1;
             m[0]=(hfiSequence<<20)|(4u<<8)|30u;m[1]=1;m[2]=1;m[3]=1;
+            IOLog("DIVO GPU HFI: gx vote sign=%u send start\n",hfiSequence);
             int e=ggh_send(&io,m,4);
+            IOLog("DIVO GPU HFI: gx vote send code=%d\n",e);
             if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+            IOLog("DIVO GPU HFI: gx vote doorbell done\n");
             int ack=0;uint32_t status=0xffffffffu;
             for(unsigned w=0;w<40000 && !ack && !e;w++) {
                 uint32_t r[256];unsigned rn=0;
