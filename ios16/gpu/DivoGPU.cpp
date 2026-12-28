@@ -1062,6 +1062,10 @@ void DivoGPU::hfiCommand(unsigned requests)
             if(!cpPrepDone) {
                 int pr=gpuHfiCpPrep();
                 IOLog("DIVO GPU HFI: gx prep code=%d\n",pr);
+                if(pr) {
+                    IOLog("DIVO GPU HFI: gx aborted; cp prep failed code=%d\n",pr);
+                    return;
+                }
             }
             /* HFI stage 15 (method borrowed from Ace 5): lowest stock
              * operating point vote (id 30) then request GX power through
