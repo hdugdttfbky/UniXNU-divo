@@ -109,6 +109,9 @@ struct DivoGPU {
     int gpuClkScmGpuInit();
     int gpuClkCommand();
     int gpuHfiCp();
+    int gpuHfiCpPrep();
+    bool cpPrepDone;
+    unsigned cpRingI, cpMemI, cpScratchI, cpListI;
     void devCommand(const uint32_t *);
     bool devUcode[128];
     uint32_t gguGxRead(uint32_t);

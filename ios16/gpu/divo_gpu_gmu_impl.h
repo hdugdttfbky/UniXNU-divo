@@ -698,36 +698,31 @@ bool DivoGPU::gguCpIdle()
     }
     return false;
 }
-int DivoGPU::gpuHfiCp()
+/* CP preparation: allocate ring/memptrs/scratch/list + map them + load SQE.
+ * Runs BEFORE GX power-on (called from the gx command and/or from gpuHfiCp if
+ * it has not run yet). Every page-table edit ends in syncDevMappings(); once
+ * GX is active those syncs intermittently wedge the device, while the same
+ * syncs run clean before GX power-on (see the 20 syncs of gpu.hfi.core). */
+int DivoGPU::gpuHfiCpPrep()
 {
     if(!manualMemoryPinned || !gmuActive || !smmuActive || !devMappingsManaged ||
        platformPoisoned || !platformPrepared) {
-        IOLog("DIVO GPU HFI: cp rejected reason=not-ready pin=%u gmu=%u smmu=%u managed=%u poisoned=%u prepared=%u\n",
+        IOLog("DIVO GPU HFI: cp prep rejected reason=not-ready pin=%u gmu=%u smmu=%u managed=%u poisoned=%u prepared=%u\n",
             manualMemoryPinned,gmuActive,smmuActive,devMappingsManaged,platformPoisoned,platformPrepared);
         return 1;
     }
-    { uint32_t gfx=0xffffffffu;
-      if(gmuReadWord(this,0x1f8d0,&gfx)==0)
-          IOLog("DIVO GPU HFI: cp pre gfx_clk=%#x (expect bits0-1=0 when GX is powered)\n",gfx);
-      else IOLog("DIVO GPU HFI: cp pre gfx_clk unreadable\n"); }
-    /* --- 2. Allocate ring/memptrs/scratch/list from the dev pool -----------
-     * Keep the CGC global sequence until after every page-table publication
-     * and TLBI (step 6): our dynamic mapDevAllocation calls issue SMMU TLB
-     * invalidations, and running them while GX is clock/power active can
-     * stall the SMMU. Ace 5 builds its tables offline before CGC. */
-    /* --- 3. Allocate ring/memptrs/scratch/list from the dev pool ----------- */
-    IOLog("DIVO GPU HFI: cp step3 alloc start count=%u\n",devPool.count);
-    { struct gg_pack *chk=(struct gg_pack *)IOMalloc(sizeof(*chk));
-      int ok=chk && firmwareMap && firmwareMemory && gg_pack_open((const void *)firmwareMap->getVirtualAddress(),firmwareMemory->getLength(),chk);
-      IOLog("DIVO GPU HFI: cp packcheck=%d chk=%p sqe=%lu fwmap=%p\n",ok,(void *)chk,
-          (unsigned long)(chk?chk->asset[GG_ASSET_SQE].size:(size_t)0),(void *)firmwareMap);
-      if(chk)IOFree(chk,sizeof(*chk)); }
+    if(cpPrepDone) {
+        IOLog("DIVO GPU HFI: cp prep already done ring=%u mem=%u scratch=%u list=%u\n",
+            cpRingI,cpMemI,cpScratchI,cpListI);
+        return 0;
+    }
+    IOLog("DIVO GPU HFI: cp prep alloc start count=%u\n",devPool.count);
     int ring_n=ggd_alloc(&devPool,GGU_CP_RING_BYTES,4096,0x33f,0);
     int mem_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
     int scratch_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
     int list_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
     if(ring_n<0 || mem_n<0 || scratch_n<0 || list_n<0) {
-        IOLog("DIVO GPU HFI: cp alloc failed ring=%d mem=%d scratch=%d list=%d\n",
+        IOLog("DIVO GPU HFI: cp prep alloc failed ring=%d mem=%d scratch=%d list=%d\n",
             ring_n,mem_n,scratch_n,list_n);
         return 3;
     }
@@ -737,23 +732,74 @@ int DivoGPU::gpuHfiCp()
     for(unsigned i=0;i<4;i++) {
         const struct ggd_allocation *al=&devPool.allocations[idxs[i]];
         if(al->offset/GGD_CHUNK != (al->offset+al->bytes-1)/GGD_CHUNK) {
-            IOLog("DIVO GPU HFI: cp alloc %u crosses chunk off=%#x bytes=%#x\n",
+            IOLog("DIVO GPU HFI: cp prep alloc %u crosses chunk off=%#x bytes=%#x\n",
                 i,al->offset,al->bytes);
             return 3;
         }
     }
-    /* Batch-map the four fresh allocations with two syncs instead of four
-     * mapDevAllocation() calls (3 syncs each). Every sync republishes the
-     * whole page-table pool through dc cvac; four blocks used to issue 12
-     * syncs and the device wedged during the 4th block's cache publish.
-     * The batch helper lives in divo_gpu_mapping_impl.h where the mapping
-     * tables are visible; it clears all four, syncs once, applies all four,
-     * then syncs once more. */
-    {
-        int code=mapDevAllocations(idxs,4u);
-        if(code){IOLog("DIVO GPU HFI: cp batch map failed code=%d\n",code);return 3;}
+    { int code=mapDevAllocations(idxs,4u);
+      if(code){IOLog("DIVO GPU HFI: cp prep batch map failed code=%d\n",code);return 3;} }
+    cpRingI=ring_i;cpMemI=mem_i;cpScratchI=scratch_i;cpListI=list_i;
+    IOLog("DIVO GPU HFI: cp prep mapped ring=%u mem=%u scratch=%u list=%u\n",
+        ring_i,mem_i,scratch_i,list_i);
+    /* SQE ucode: allocate at 0x61000000 (cache pool offset 0) and load via
+     * the dev-command asset path; that call also edits the page tables, so it
+     * belongs to the pre-GX phase as well. */
+    { struct gg_pack *sqepack=(struct gg_pack *)IOMalloc(sizeof(*sqepack));
+      bool have=sqepack && firmwareMap && firmwareMemory &&
+         gg_pack_open((const void *)firmwareMap->getVirtualAddress(),
+                      firmwareMemory->getLength(),sqepack) &&
+         sqepack->asset[GG_ASSET_SQE].size>4;
+      if(have) {
+          uint32_t need=(uint32_t)sqepack->asset[GG_ASSET_SQE].size;
+          IOLog("DIVO GPU HFI: cp prep sqe asset bytes=%u\n",need);
+          int sqe_n=ggd_alloc(&devPool,need,4096,0x81u,0);
+          if(sqe_n<0) {
+              IOLog("DIVO GPU HFI: cp prep sqe alloc failed n=%d\n",sqe_n);
+          } else {
+              unsigned sqe_i=(unsigned)sqe_n;
+              if(devPool.allocations[sqe_i].offset!=0)
+                  IOLog("DIVO GPU HFI: cp prep sqe not at 0x61000000 off=%#x\n",
+                      devPool.allocations[sqe_i].offset);
+              uint32_t args[6]={0u,7u,GG_ASSET_SQE,devPool.allocations[sqe_i].offset,0u,0u};
+              devCommand(args);
+              IOLog("DIVO GPU HFI: cp prep sqe loaded off=%#x bytes=%#x ucode=%u\n",
+                  devPool.allocations[sqe_i].offset,devPool.allocations[sqe_i].bytes,
+                  devUcode[sqe_i]?1u:0u);
+          }
+      } else {
+          IOLog("DIVO GPU HFI: cp prep firmware pack unavailable; SQE not loaded\n");
+      }
+      if(sqepack)IOFree(sqepack,sizeof(*sqepack));
     }
-    IOLog("DIVO GPU HFI: cp step3 mapped\n");
+    cpPrepDone=true;
+    IOLog("DIVO GPU HFI: cp prep done\n");
+    return 0;
+}
+
+int DivoGPU::gpuHfiCp()
+{
+    if(!manualMemoryPinned || !gmuActive || !smmuActive || !devMappingsManaged ||
+       platformPoisoned || !platformPrepared) {
+        IOLog("DIVO GPU HFI: cp rejected reason=not-ready pin=%u gmu=%u smmu=%u managed=%u poisoned=%u prepared=%u\n",
+            manualMemoryPinned,gmuActive,smmuActive,devMappingsManaged,platformPoisoned,platformPrepared);
+        return 1;
+    }
+    if(!cpPrepDone) {
+        int pr=gpuHfiCpPrep();
+        if(pr){IOLog("DIVO GPU HFI: cp prep failed code=%d\n",pr);return pr;}
+    }
+    { uint32_t gfx=0xffffffffu;
+      if(gmuReadWord(this,0x1f8d0,&gfx)==0)
+          IOLog("DIVO GPU HFI: cp pre gfx_clk=%#x (expect bits0-1=0 when GX is powered)\n",gfx);
+      else IOLog("DIVO GPU HFI: cp pre gfx_clk unreadable\n"); }
+    unsigned ring_i=cpRingI, mem_i=cpMemI, scratch_i=cpScratchI, list_i=cpListI;
+    if(ring_i>=devPool.count || mem_i>=devPool.count ||
+       scratch_i>=devPool.count || list_i>=devPool.count) {
+        IOLog("DIVO GPU HFI: cp prep indexes invalid ring=%u mem=%u scratch=%u list=%u count=%u\n",
+            ring_i,mem_i,scratch_i,list_i,devPool.count);
+        return 3;
+    }
     uint32_t ring_off=devPool.allocations[ring_i].offset, mem_off=devPool.allocations[mem_i].offset;
     uint32_t scratch_off=devPool.allocations[scratch_i].offset, list_off=devPool.allocations[list_i].offset;
     uint32_t ring_iova=GGD_IOVA(ring_off), mem_iova=GGD_IOVA(mem_off);
@@ -765,34 +811,6 @@ int DivoGPU::gpuHfiCp()
     volatile uint32_t *mp=(volatile uint32_t *)devPointer(mem_off);
     volatile uint32_t *sc=(volatile uint32_t *)devPointer(scratch_off);
     if(!list || !ring || !mp || !sc)return 4;
-    IOLog("DIVO GPU HFI: cp step4b sqe start\n");
-    { struct gg_pack *sqepack=(struct gg_pack *)IOMalloc(sizeof(*sqepack));
-      bool have=sqepack && firmwareMap && firmwareMemory &&
-         gg_pack_open((const void *)firmwareMap->getVirtualAddress(),
-                      firmwareMemory->getLength(),sqepack) &&
-         sqepack->asset[GG_ASSET_SQE].size>4;
-      if(have) {
-          uint32_t need=(uint32_t)sqepack->asset[GG_ASSET_SQE].size;
-          IOLog("DIVO GPU HFI: cp sqe asset bytes=%u\n",need);
-          int sqe_n=ggd_alloc(&devPool,need,4096,0x81u,0);
-          if(sqe_n<0) {
-              IOLog("DIVO GPU HFI: cp sqe alloc failed n=%d\n",sqe_n);
-          } else {
-              unsigned sqe_i=(unsigned)sqe_n;
-              if(devPool.allocations[sqe_i].offset!=0)
-                  IOLog("DIVO GPU HFI: cp sqe not at 0x61000000 off=%#x\n",
-                      devPool.allocations[sqe_i].offset);
-              uint32_t args[6]={0u,7u,GG_ASSET_SQE,devPool.allocations[sqe_i].offset,0u,0u};
-              devCommand(args);
-              IOLog("DIVO GPU HFI: cp sqe loaded off=%#x bytes=%#x ucode=%u\n",
-                  devPool.allocations[sqe_i].offset,devPool.allocations[sqe_i].bytes,
-                  devUcode[sqe_i]?1u:0u);
-          }
-      } else {
-          IOLog("DIVO GPU HFI: cp firmware pack unavailable; SQE not loaded\n");
-      }
-      if(sqepack)IOFree(sqepack,sizeof(*sqepack));
-    }
     /* --- 1. GX register configuration -------------------------------------- */
     IOLog("DIVO GPU HFI: cp step1 gxconfig start\n");
     for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)

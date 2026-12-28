@@ -301,6 +301,12 @@ class DivoGPU : public IOService {
     int gmuDoorCommand();
     int gpuClkCommand();
     int gpuHfiCp();
+    int gpuHfiCpPrep();
+    /* Persisted CP preparation state: the alloc/map/SQE step runs before GX
+     * power-on (see gpuHfiCpPrep), because every syncDevMappings() after GX
+     * is active intermittently wedges the device. */
+    bool cpPrepDone;
+    unsigned cpRingI, cpMemI, cpScratchI, cpListI;
     uint32_t gguGxRead(uint32_t);
     bool gguGxWrite(uint32_t, uint32_t);
     bool gguGxPoll(uint32_t, uint32_t, uint32_t, unsigned);
@@ -370,6 +376,7 @@ bool DivoGPU::init(OSDictionary *dictionary)
     gpuccMapped=gccMapped=clkPllOwned=false;
     bzero(clkPllSaved,sizeof(clkPllSaved));clkVoteSaved=clkGmuCfgSaved=clkHubCfgSaved=0;
     gmuWindowMapped=gmuActive=gmuFaulted=smmuActive=false;
+    cpPrepDone=false;cpRingI=cpMemI=cpScratchI=cpListI=0;
     gmuLoadCalls=gmuStartCalls=smmuAsid=smmuBank=smmuSlot=0;
     smmuMemory=NULL;smmuMap=NULL;smmuWindowMapped=smmuConfigured=false;
     bzero(&smmuGpuState,sizeof(smmuGpuState));bzero(&smmuGmuState,sizeof(smmuGmuState));
@@ -1049,6 +1056,13 @@ void DivoGPU::hfiCommand(unsigned requests)
             IOLog("DIVO GPU HFI: gx rejected reason=not-active pin=%u gmu=%u smmu=%u\n",
                 manualMemoryPinned,gmuActive,smmuActive);
         } else {
+            /* Prepare the CP memory (alloc/map/SQE) BEFORE GX power-on: those
+             * steps run syncDevMappings(), and once GX is active those syncs
+             * intermittently wedge the device (see cp.prep comment). */
+            if(!cpPrepDone) {
+                int pr=gpuHfiCpPrep();
+                IOLog("DIVO GPU HFI: gx prep code=%d\n",pr);
+            }
             /* HFI stage 15 (method borrowed from Ace 5): lowest stock
              * operating point vote (id 30) then request GX power through
              * the GMU out-of-band doorbell (0x1f994 bit30), wait for the
