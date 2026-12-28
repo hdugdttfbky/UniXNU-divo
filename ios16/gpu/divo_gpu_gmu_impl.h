@@ -825,6 +825,16 @@ int DivoGPU::gpuHfiCp()
         gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
     }
     IOLog("DIVO GPU HFI: cp step1 protect done\n");
+    /* --- 1b. Clock-gating controller global sequence (Ace5 order: right
+     * after CP_PROTECT, before the IFPC/preemption register list). --------- */
+    IOLog("DIVO GPU HFI: cp cgc start\n");
+    gguGxWrite(0x000adu,1u);
+    gguGxWrite(0x0011eu,1u);
+    gguGxWrite(0x0011fu,1u);
+    bool p2s=gguGxPoll(0x00122u,1u,1u,100);
+    gguGxWrite(0x000adu,0u);
+    IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
+    if(!p2s)return 2;
     /* --- 4. IFPC / preemption register list page --------------------------- */
     for(unsigned zi=0;zi<0x1000u/4u;zi++)list[zi]=0;
     list[3]=(uint32_t)(sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]))|
@@ -869,15 +879,8 @@ int DivoGPU::gpuHfiCp()
       unsigned wptr=gguCpFence(ring,sizeof(init)/sizeof(init[0]),mem_iova,1u);
       gguFlush(ring,GGU_CP_RING_BYTES);
       IOLog("DIVO GPU HFI: cp ring prepared dwords=%u\n",wptr);
-      /* --- 6. Clock-gating controller global sequence, after all TLBI ----- */
-      IOLog("DIVO GPU HFI: cp step6 cgc start\n");
-      gguGxWrite(0x000adu,1u);
-      gguGxWrite(0x0011eu,1u);
-      gguGxWrite(0x0011fu,1u);
-      bool p2s=gguGxPoll(0x00122u,1u,1u,100);
-      gguGxWrite(0x000adu,0u);
-      IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
-      if(!p2s)return 2;
+      /* --- 6. SQE halt release and ring publish --------------------------- */
+      IOLog("DIVO GPU HFI: cp step6 publish start\n");
       gguGxWrite(0x808u,1u);   /* release SQE halt */
       gguGxWrite(0x807u,wptr); /* publish */
       bool f1=gguCpWaitFence(mp,wptr,1u);
