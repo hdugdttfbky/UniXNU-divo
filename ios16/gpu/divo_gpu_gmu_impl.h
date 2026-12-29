@@ -834,16 +834,13 @@ int DivoGPU::gpuHfiCp()
     IOLog("DIVO GPU HFI: cp step1 gxconfig start\n");
     for(unsigned i=0;i<sizeof(gguGxPairs)/sizeof(gguGxPairs[0]);++i)
         gguGxWrite(gguGxPairs[i].reg,gguGxPairs[i].value);
-    IOLog("DIVO GPU HFI: cp step1 pairs done\n");
     { uint32_t v=gguGxRead(0x8e28u); gguGxWrite(0x8e28u,v|(1u<<19)); }
-    IOLog("DIVO GPU HFI: cp step1 rmw 8e28 done\n");
     { uint32_t v=gguGxRead(0x3c00u); gguGxWrite(0x3c00u,(v&~(7u<<29))|(1u<<29)); }
-    IOLog("DIVO GPU HFI: cp step1 rmw 3c00 done\n");
     for(unsigned i=0;i<48u;i++) {
         const uint32_t *pr=gguGxProtected[i];
         gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
     }
-    IOLog("DIVO GPU HFI: cp step1 protect done\n");
+    IOLog("DIVO GPU HFI: cp step1 gxconfig done\n");
     /* --- 1b. Clock-gating controller global sequence (Ace5 order: right
      * after CP_PROTECT, before the IFPC/preemption register list). --------- */
     IOLog("DIVO GPU HFI: cp cgc start\n");
@@ -861,12 +858,10 @@ int DivoGPU::gpuHfiCp()
     { unsigned at=4;
       for(unsigned i=0;i<sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]);++i) {
         uint32_t r=gguGxIfpc[i];
-        IOLog("DIVO GPU HFI: cp step4 ifpc %u reg=%#x\n",i,r);
         list[at++]=r;list[at++]=gguGxRead(r);
       }
       for(unsigned i=0;i<sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]);++i) {
         uint32_t r=gguGxPreempt[i];
-        IOLog("DIVO GPU HFI: cp step4 preempt %u reg=%#x\n",i,r);
         list[at++]=r;list[at++]=gguGxRead(r);
       } }
     IOLog("DIVO GPU HFI: cp step4 flush start\n");
