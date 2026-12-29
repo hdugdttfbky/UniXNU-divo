@@ -215,6 +215,7 @@ public:
     int gpuClkCommand(){return 1;} /* IOKit + GPUCC window absent */
     int gpuHfiCp(){return 1;} /* IOKit + GX ring absent */
     int gpuHfiCpPrep(){return 1;}
+    int gpuHfiGxEnd(){return 1;} /* IOKit + GMU window absent */
     bool cpPrepDone=false;
     unsigned cpRingI=0, cpMemI=0, cpScratchI=0, cpListI=0;
     int devDiag(uint32_t,uint32_t,uint32_t,uint32_t){return 1;} /* no dev window */
