@@ -107,7 +107,6 @@ public:
     IOBufferMemoryDescriptor *allocations[64]={},*tableMemory=nullptr;
     unsigned reservationCount=0,tablePages=0,leafPages=0,hfiIndex=0;bool hostPrepared=false;
     IOBufferMemoryDescriptor *devMemory[GGD_CHUNKS]={},*gpuTableMemory=nullptr;
-    IOMemoryMap *devCpuMap[GGD_CHUNKS]={};
     IOBufferMemoryDescriptor *memstoreMemory=nullptr;
     uint32_t memstoreFlags=0;bool memstoreMapped=false;
     uint64_t gmuRoot=0,gpuRoot=0;

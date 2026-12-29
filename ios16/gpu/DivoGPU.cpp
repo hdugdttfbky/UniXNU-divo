@@ -114,7 +114,6 @@ class DivoGPU : public IOService {
     IOMemoryMap *firmwareMap;
     IOBufferMemoryDescriptor *tableMemory;
     IOBufferMemoryDescriptor *devMemory[GGD_CHUNKS],*gpuTableMemory;
-    IOMemoryMap *devCpuMap[GGD_CHUNKS]{};
     struct ggd_pool devPool;
     uint32_t devPacket[255];bool devWritten[255];
     uint64_t gmuRoot,gpuRoot;
@@ -1332,7 +1331,6 @@ void DivoGPU::releaseResources()
     OSSafeReleaseNULL(gpuccMap); OSSafeReleaseNULL(gpuccMemory);
     OSSafeReleaseNULL(gccMap); OSSafeReleaseNULL(gccMemory);
     for (unsigned i=0;i<GG_FW_MAX_BLOCKS;++i) OSSafeReleaseNULL(allocations[i]);
-    for(unsigned i=0;i<GGD_CHUNKS;i++)OSSafeReleaseNULL(devCpuMap[i]);
     for(unsigned i=0;i<GGD_CHUNKS;i++)OSSafeReleaseNULL(devMemory[i]);
     /* manualMemoryPinned retains every resource before an ownership/PAS call.
      * No ambiguous secure page is ever returned to the ordinary allocator. */
