@@ -80,13 +80,6 @@ struct IOMemoryMap {
     void release(){if(!--refs)delete this;}
     void *getVirtualAddress(){return va;}
 };
-template<typename T> struct OSPtr {
-    T *p;
-    OSPtr(T *q=nullptr):p(q){}
-    OSPtr(const OSPtr &o):p(o.p){if(p)p->retain();}
-    ~OSPtr(){if(p)p->release();}
-    T *get() const {return p;}
-};
 extern "C" uint64_t kvtophys(uintptr_t va){return va?0x880000000ULL:0;}
 static unsigned calls,allocated,freed,cleanCalls,cleanFail,changedAt,pollCalls,pollFail;
 static unsigned char *watchByte;
@@ -115,7 +108,7 @@ struct IOBufferMemoryDescriptor {
     }
     void *getBytesNoCopy(){return cpu;}
     size_t getLength(){return bytes;}
-    OSPtr<IOMemoryMap> createMappingInTask(void *,uint64_t,unsigned options,uint64_t,uint64_t) {
+    IOMemoryMap *createMappingInTask(void *,uint64_t,unsigned options,uint64_t,uint64_t) {
         assert(options==(kIOMapAnywhere|kIOMapWriteCombineCache));
         return new IOMemoryMap(cpu);
     }

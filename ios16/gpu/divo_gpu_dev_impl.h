@@ -18,11 +18,12 @@ bool DivoGPU::prepareDevMemory(ArmSmmu4KRange *ranges,size_t *count)
         /* Temporary experiment: pair the GPU SMMU pre-map with an explicit
          * IOKit kernel mapping, and print VA/PA plus kernel_pmap validation
          * for both. devPointer() can fall back to this VA if cpu is unmapped. */
-        auto mapping=devMemory[i]->createMappingInTask(kernel_task,0,
+        /* XNU builds this file in C++11 mode, where OSPtr<T> is T* and
+         * createMappingInTask() returns a retained IOMemoryMap pointer. */
+        IOMemoryMap *map=devMemory[i]->createMappingInTask(kernel_task,0,
             kIOMapAnywhere|kIOMapWriteCombineCache,0,GGD_CHUNK);
-        IOMemoryMap *map=mapping.get();
         if(map){map->retain();devCpuMap[i]=map;}
-        void *mapCPU=map?map->getVirtualAddress():NULL;
+        void *mapCPU=map?(void *)map->getVirtualAddress():NULL;
         uint64_t cpuPA=0,mapPA=0;
         unsigned cpuKind=gpuKernelVaProbe(cpu,&cpuPA);
         unsigned mapKind=gpuKernelVaProbe(mapCPU,&mapPA);
