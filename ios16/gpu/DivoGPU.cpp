@@ -17,7 +17,10 @@
 #include <libkern/c++/OSData.h>
 #include <kern/thread.h>
 #include <kern/clock.h>
-extern "C" { extern unsigned long gPhysBase, gPhysSize, gVirtBase; }
+extern "C" { extern unsigned long gPhysBase, gPhysSize, gVirtBase;
+    /* arm64 kernel_pmap VA->PA lookup: returns 0 when no valid Stage 1
+     * translation exists for the supplied kernel virtual address. */
+    extern uint64_t kvtophys(uintptr_t va); }
 #include "divo_gpu_pack.h"
 #include "divo_gpu_memory.h"
 #include "divo_gpu_cache.h"
@@ -111,6 +114,7 @@ class DivoGPU : public IOService {
     IOMemoryMap *firmwareMap;
     IOBufferMemoryDescriptor *tableMemory;
     IOBufferMemoryDescriptor *devMemory[GGD_CHUNKS],*gpuTableMemory;
+    IOMemoryMap *devCpuMap[GGD_CHUNKS]{};
     struct ggd_pool devPool;
     uint32_t devPacket[255];bool devWritten[255];
     uint64_t gmuRoot,gpuRoot;
@@ -468,14 +472,41 @@ bool DivoGPU::loadFirmware(struct gg_pack *pack)
  * dsb sy for the same purpose. Cache-maintenance publication paths keep
  * dsb ish so a stalled GPU outer-domain transaction cannot wedge them. */
 static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }
+/* Distinguish a TTBR1 kernel VA backed by a valid Stage 1 mapping from a raw
+ * physical/IOVA value that would fault on CPU dereference or dc civac.
+ * 0 = not a kernel VA (possible PA/IOVA mistaken for a pointer),
+ * 1 = kernel VA with a valid kernel_pmap translation,
+ * 2 = kernel VA with no kernel_pmap translation. */
+static unsigned gpuKernelVaProbe(const void *cpu,uint64_t *mappedPA)
+{
+    uintptr_t va=(uintptr_t)cpu;
+    if(mappedPA)*mappedPA=0;
+    if(!cpu || va<0xffff000000000000ULL)return 0;
+    uint64_t pa=kvtophys(va);
+    if(!pa)return 2;
+    if(mappedPA)*mappedPA=pa;
+    return 1;
+}
+
 static IOBufferMemoryDescriptor *gpuAllocateHostMemory(size_t bytes,bool shared=false)
 {
     /* InhibitCache is Device memory on arm64: bzero's DC ZVA faults even
      * at a cache-line-aligned address. GMU RAM and tables are Normal RAM.
      * Bypass the system mapper: this service owns the GPU SMMU separately. */
-    return IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+    IOBufferMemoryDescriptor *md=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
         kIODirectionInOut|kIOMemoryHostPhysicallyContiguous|kIOMemoryMapperNone|
         (shared?kIOMapWriteCombineCache:kIOMapCopybackCache),bytes,0x4000);
+    if(md) {
+        IOByteCount contig=0;
+        uint64_t pa=md->getPhysicalSegment(0,&contig,kIOMemoryMapperNone);
+        void *cpu=md->getBytesNoCopy();
+        uint64_t mappedPA=0;
+        unsigned kind=gpuKernelVaProbe(cpu,&mappedPA);
+        IOLog("DIVO GPU HOST MEM: bytes=%lu shared=%u cpu=%p pa=%#llx kvtophys=%#llx kernel_va=%u mapping=%u\n",
+            (unsigned long)bytes,shared?1:0,cpu,(unsigned long long)pa,
+            (unsigned long long)mappedPA,cpu&&((uintptr_t)cpu>=0xffff000000000000ULL)?1:0,kind);
+    }
+    return md;
 }
 
 static bool gpuHostRangeValid(const void *cpu,uint64_t pa,uint64_t contiguous,size_t bytes)
@@ -1303,6 +1334,7 @@ void DivoGPU::releaseResources()
     OSSafeReleaseNULL(gpuccMap); OSSafeReleaseNULL(gpuccMemory);
     OSSafeReleaseNULL(gccMap); OSSafeReleaseNULL(gccMemory);
     for (unsigned i=0;i<GG_FW_MAX_BLOCKS;++i) OSSafeReleaseNULL(allocations[i]);
+    for(unsigned i=0;i<GGD_CHUNKS;i++)OSSafeReleaseNULL(devCpuMap[i]);
     for(unsigned i=0;i<GGD_CHUNKS;i++)OSSafeReleaseNULL(devMemory[i]);
     /* manualMemoryPinned retains every resource before an ownership/PAS call.
      * No ambiguous secure page is ever returned to the ordinary allocator. */

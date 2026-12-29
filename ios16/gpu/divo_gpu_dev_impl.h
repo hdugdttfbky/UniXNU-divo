@@ -15,6 +15,21 @@ bool DivoGPU::prepareDevMemory(ArmSmmu4KRange *ranges,size_t *count)
         void *cpu=devMemory[i]?devMemory[i]->getBytesNoCopy():NULL;
         if(!gpuHostRangeValid(cpu,pa,contiguous,GGD_CHUNK))return false;
         bzero(cpu,GGD_CHUNK);
+        /* Temporary experiment: pair the GPU SMMU pre-map with an explicit
+         * IOKit kernel mapping, and print VA/PA plus kernel_pmap validation
+         * for both. devPointer() can fall back to this VA if cpu is unmapped. */
+        auto mapping=devMemory[i]->createMappingInTask(kernel_task,0,
+            kIOMapAnywhere|kIOMapWriteCombineCache,0,GGD_CHUNK);
+        IOMemoryMap *map=mapping.get();
+        if(map){map->retain();devCpuMap[i]=map;}
+        void *mapCPU=map?map->getVirtualAddress():NULL;
+        uint64_t cpuPA=0,mapPA=0;
+        unsigned cpuKind=gpuKernelVaProbe(cpu,&cpuPA);
+        unsigned mapKind=gpuKernelVaProbe(mapCPU,&mapPA);
+        IOLog("DIVO GPU DEV POOL: chunk=%u cpu=%p kvtophys=%#llx kernel_va=%u mapping=%u map_va=%p map_kvtophys=%#llx map_mapping=%u pa=%#llx\n",
+            i,cpu,(unsigned long long)cpuPA,
+            cpu&&((uintptr_t)cpu>=0xffff000000000000ULL)?1:0,cpuKind,
+            mapCPU,(unsigned long long)mapPA,mapKind,(unsigned long long)pa);
         gpu[i]={GGD_BASE+(uint64_t)i*GGD_CHUNK,pa,GGD_CHUNK,15,0,2};
         ranges[(*count)++]=gpu[i];
         if(i==0) {ArmSmmu4KRange cached=gpu[i];cached.iova=GGD_CACHE;ranges[(*count)++]=cached;}
@@ -50,8 +65,33 @@ bool DivoGPU::prepareDevMemory(ArmSmmu4KRange *ranges,size_t *count)
 uint8_t *DivoGPU::devPointer(uint32_t at)
 {
     if(at>=GGD_BYTES || !devMemory[at/GGD_CHUNK])return NULL;
-    uint8_t *cpu=(uint8_t *)devMemory[at/GGD_CHUNK]->getBytesNoCopy();
-    return cpu && at%GGD_CHUNK<devMemory[at/GGD_CHUNK]->getLength()?cpu+at%GGD_CHUNK:NULL;
+    unsigned chunk=at/GGD_CHUNK,off=at%GGD_CHUNK;
+    uint8_t *cpu=(uint8_t *)devMemory[chunk]->getBytesNoCopy();
+    if(!cpu || off>=devMemory[chunk]->getLength())return NULL;
+    uint8_t *p=cpu+off;
+    uint64_t mappedPA=0;
+    unsigned kind=gpuKernelVaProbe(p,&mappedPA);
+    /* Temporary experiment: pair the GPU SMMU pre-map with an explicit IOKit
+     * kernel mapping. If getBytesNoCopy() has no valid kernel Stage 1 entry,
+     * fall back to the explicit mapping's kernel VA. */
+    uint8_t *mapCPU=devCpuMap[chunk]?(uint8_t *)devCpuMap[chunk]->getVirtualAddress():NULL;
+    if(kind!=1 && mapCPU) {
+        uint64_t fallbackPA=0;
+        if(gpuKernelVaProbe(mapCPU+off,&fallbackPA)==1) {
+            static unsigned fallbackCount=0;++fallbackCount;
+            IOLog("DIVO GPU DEV POINTER: fallback at=%#x cpu=%p map_va=%p kvtophys=%#llx count=%u\n",
+                at,p,mapCPU+off,(unsigned long long)fallbackPA,fallbackCount);
+            p=mapCPU+off;mappedPA=fallbackPA;kind=1;
+        }
+    }
+    static unsigned probeLogged=0;
+    if(kind!=1 || probeLogged<12) {
+        ++probeLogged;
+        IOLog("DIVO GPU DEV POINTER: at=%#x cpu=%p kvtophys=%#llx kernel_va=%u mapping=%u map_va=%p\n",
+            at,p,(unsigned long long)mappedPA,
+            ((uintptr_t)p>=0xffff000000000000ULL)?1:0,kind,mapCPU);
+    }
+    return p;
 }
 /* HOST_INIT is not a CPU write permission. Only ownership and sealed UCODE
  * constrain these explicit development writes; the HFI access flags describe

@@ -46,7 +46,17 @@ static void *kernel_task=nullptr;
 static struct ggi_owner gpuIpcOwner;
 static int divo_platform_qmp_available(){return 1;}
 enum { kIODirectionInOut=3,kIOMemoryHostPhysicallyContiguous=0x80,
-    kIOMemoryMapperNone=0x800,kIOMapCopybackCache=0x400,kIOMapWriteCombineCache=0x500 };
+    kIOMemoryMapperNone=0x800,kIOMapCopybackCache=0x400,kIOMapWriteCombineCache=0x500,
+    kIOMapAnywhere=0x1 };
+struct IOMemoryMap {
+    void *va;unsigned refs;
+    IOMemoryMap(void *p):va(p),refs(1){}
+    IOMemoryMap *get(){return this;}
+    void retain(){++refs;}
+    void release(){if(!--refs)delete this;}
+    void *getVirtualAddress(){return va;}
+};
+extern "C" uint64_t kvtophys(uintptr_t va){return va?0x880000000ULL:0;}
 static unsigned calls,allocated,freed,cleanCalls,cleanFail,pollCalls,pollFail;
 static unsigned barriers;
 static void IOLog(const char *,...) {}
@@ -69,6 +79,10 @@ struct IOBufferMemoryDescriptor {
     }
     void *getBytesNoCopy(){return cpu;}
     size_t getLength(){return bytes;}
+    IOMemoryMap *createMappingInTask(void *,uint64_t,unsigned options,uint64_t,uint64_t) {
+        assert(options==(kIOMapAnywhere|kIOMapWriteCombineCache));
+        return new IOMemoryMap(cpu);
+    }
     void release(){free(cpu);++freed;delete this;}
 };
 extern "C" int divo_gpu_cache_publish(const void *p,size_t n) {
