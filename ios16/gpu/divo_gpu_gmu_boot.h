@@ -28,7 +28,13 @@ enum {
     GGB_AO_IRQ_MASK = ~(0x1u | 0x8u | 0x20u),           /* vendor GMU_AO_INT_MASK: BIT0|BIT3|BIT5 */
     GGB_CM3_CFG_RESET = 0x4052,        /* vendor reset value without NMI */
     GGB_BOOT_CONFIG_VALUE = 0x2,
-    GGB_AHB_FENCE_VALUE = 0x80c808a0u /* BIT(31) | (0x32 << 18) | 0x8a0 */
+    /* Vendor encoding is BIT(31) | (0x32 << 18) | 0x8a0 = 0x80c808a0, but
+     * BIT(31) enables the AHB fence window tuned for Ace5's Linux DDR layout.
+     * Under our RAM-boot physical layout enabling it wedges GMU during the
+     * GX OOB power-on (run21/run22 hung deterministically at the OOB request,
+     * whereas run19/20 with bit31=0 reached OOB ack and CP step4). Keep the
+     * vendor fields and clear only the enable bit. */
+    GGB_AHB_FENCE_VALUE = 0x00c808a0u /* (0x32 << 18) | 0x8a0, fence disabled */
 };
 struct ggb_config {
     uint32_t hfi_iova, vrb_iova, log_iova, log_bytes, chip_rev;
