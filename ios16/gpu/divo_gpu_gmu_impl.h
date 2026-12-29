@@ -45,7 +45,7 @@ bool DivoGPU::gmuAuxWrite(unsigned which,uint32_t word,uint32_t value)
         which==1?(volatile uint32_t *)pdcMap->getVirtualAddress():NULL;
     if(!base || word>0x3fff)return false;
     base[word]=value;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return true;
 }
 /* Ace5 a750_power_prepare() (giulia_gmu_power.h): RSC sleep sequencer +
@@ -128,7 +128,7 @@ int DivoGPU::gmuWriteWord(void *cookie,uint32_t reg,uint32_t value)
 int DivoGPU::gmuBarrierFn(void *cookie)
 {
     (void)cookie;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return 0;
 }
 int DivoGPU::gmuWaitFn(void *cookie,unsigned us)
@@ -207,7 +207,7 @@ int DivoGPU::gmuConfigureFn(void *cookie)
      * GPU register namespace (0x3c45), not the GMU window, so it goes through
      * platformWrite. */
     self->platformWrite(0x3d0f114u,0);
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     /* Ace5 giulia_gmu_start.h writes 17 CM3/AHB words (byte offsets from the
      * GMU base 0x3d68000) before reset release; ggb_configure() below already
      * covers the same register set with our own IOVAs (QTBL_ADDR/GENERAL_8/
@@ -415,7 +415,7 @@ bool DivoGPU::gpuccWrite(uint32_t offset,uint32_t value)
 {
     if(!gpuClkEnsureWindows() || offset>GGU_GPUCC_BYTES-4)return false;
     *(volatile uint32_t *)((uintptr_t)gpuccMap->getVirtualAddress()+offset)=value;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return true;
 }
 uint32_t DivoGPU::gccRead(uint32_t offset)
@@ -427,7 +427,7 @@ bool DivoGPU::gccWrite(uint32_t offset,uint32_t value)
 {
     if(!gpuClkEnsureWindows() || offset>GGU_GCC_BYTES-4)return false;
     *(volatile uint32_t *)((uintptr_t)gccMap->getVirtualAddress()+offset)=value;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return true;
 }
 /* Poll a GPUCC register for (value & mask) == expected, 10us steps. */
@@ -598,7 +598,7 @@ bool DivoGPU::gguGxWrite(uint32_t reg, uint32_t value)
 {
     if(reg>=0x1a000u) {
         if(gmuWriteWord(this,reg,value))return false;
-        __asm__ volatile("dsb sy" ::: "memory");
+        __asm__ volatile("dsb ish" ::: "memory");
         return true;
     }
     platformWrite(0x3d00000ull+(uint64_t)reg*4u,value);

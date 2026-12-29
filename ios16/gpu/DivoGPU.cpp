@@ -466,12 +466,10 @@ bool DivoGPU::loadFirmware(struct gg_pack *pack)
     return true;
 }
 
-/* Full-system barrier for GMU/GX MMIO doorbells. Device memory is Outer
- * Shareable, so dsb ish does NOT guarantee that a register/doorbell write has
- * reached the GMU before the next MMIO access; Ace5's a750_hfi_write uses
- * dsb sy for the same purpose. Cache-maintenance publication paths keep
- * dsb ish so a stalled GPU outer-domain transaction cannot wedge them. */
-static void gpuHfiBarrier(void *) { __asm__ volatile("dsb sy" ::: "memory"); }
+/* GX/CGC MMIO uses inner-shareable ordering in RAM boot; dsb sy on every
+ * MMIO write wedges the GMU window before OOB ack, so keep dsb ish here and
+ * only strengthen the cache/TLB publication paths that need it. */
+static void gpuHfiBarrier(void *) { __asm__ volatile("dsb ish" ::: "memory"); }
 /* Distinguish a TTBR1 kernel VA backed by a valid Stage 1 mapping from a raw
  * physical/IOVA value that would fault on CPU dereference or dc civac.
  * 0 = not a kernel VA (possible PA/IOVA mistaken for a pointer),
@@ -890,7 +888,7 @@ void DivoGPU::hfiCommand(unsigned requests)
         uint32_t d[8]={0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu,0xffffffffu};
         if(!e) {
             platformWrite(0x3d7e650,1);
-            __asm__ volatile("dsb sy" ::: "memory");
+            __asm__ volatile("dsb ish" ::: "memory");
             for(unsigned i=0;i<8;++i){uint32_t v=0xffffffffu;if(gmuReadWord(this,0x1f994+i,&v))v=0xffffffffu;d[i]=v;}
         }
         IOLog("DIVO GPU HFI: query code=%d header=%#x property=125 doorbell_pending=%u\n",e,msg[0],!e);

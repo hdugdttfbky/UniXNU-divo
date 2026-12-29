@@ -59,7 +59,7 @@ int DivoGPU::smmuWrite64(void *cookie,size_t at,uint64_t value)
 int DivoGPU::smmuBarrierFn(void *cookie)
 {
     (void)cookie;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     return 0;
 }
 /* The lease is only granted for this service's two owned tuples while the
@@ -237,9 +237,9 @@ int DivoGPU::smmuAttachSid1()
     uint32_t s2cr_val=(uint32_t)GGS_GPU_BANK|(uint32_t)(exids?1u<<10:0);
     /* Vendor order: S2CR first (bank), then SMR publishes the SID match. */
     if(smmuWrite32(this,0xc00+4*slot,s2cr_val))return 4;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     if(smmuWrite32(this,0x800+4*slot,smr_val))return 5;
-    __asm__ volatile("dsb sy" ::: "memory");
+    __asm__ volatile("dsb ish" ::: "memory");
     uint32_t rsmr=0,rs2cr=0;
     if(smmuRead32(this,0x800+4*slot,&rsmr) || smmuRead32(this,0xc00+4*slot,&rs2cr))return 6;
     IOLog("DIVO GPU SMMU: sid1 slot=%u smr=%#x s2cr=%#x exids=%u bank=%u\n",
