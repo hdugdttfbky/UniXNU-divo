@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "ios16/gpu/DivoGPU.cpp").read_text()
-begin = source.index("static IOBufferMemoryDescriptor *gpuAllocateHostMemory(")
+begin = source.index("static unsigned gpuKernelVaProbe(")
 end = source.index("\nint DivoGPU::readRegister(", begin)
 dev = (ROOT / "ios16/gpu/divo_gpu_dev_impl.h").read_text()
 dev = dev[:dev.index("uint8_t *DivoGPU::devPointer(")]
@@ -56,6 +56,13 @@ struct IOMemoryMap {
     void release(){if(!--refs)delete this;}
     void *getVirtualAddress(){return va;}
 };
+template<typename T> struct OSPtr {
+    T *p;
+    OSPtr(T *q=nullptr):p(q){}
+    OSPtr(const OSPtr &o):p(o.p){if(p)p->retain();}
+    ~OSPtr(){if(p)p->release();}
+    T *get() const {return p;}
+};
 extern "C" uint64_t kvtophys(uintptr_t va){return va?0x880000000ULL:0;}
 static unsigned calls,allocated,freed,cleanCalls,cleanFail,pollCalls,pollFail;
 static unsigned barriers;
@@ -79,7 +86,7 @@ struct IOBufferMemoryDescriptor {
     }
     void *getBytesNoCopy(){return cpu;}
     size_t getLength(){return bytes;}
-    IOMemoryMap *createMappingInTask(void *,uint64_t,unsigned options,uint64_t,uint64_t) {
+    OSPtr<IOMemoryMap> createMappingInTask(void *,uint64_t,unsigned options,uint64_t,uint64_t) {
         assert(options==(kIOMapAnywhere|kIOMapWriteCombineCache));
         return new IOMemoryMap(cpu);
     }
@@ -93,6 +100,7 @@ class DivoGPU {
 public:
     IOBufferMemoryDescriptor *allocations[GG_FW_MAX_BLOCKS]={},*tableMemory=nullptr;
     IOBufferMemoryDescriptor *devMemory[GGD_CHUNKS]={},*gpuTableMemory=nullptr;
+    IOMemoryMap *devCpuMap[GGD_CHUNKS]={};
     unsigned reservationCount=0,tablePages=0,leafPages=0,hfiIndex=0;
     bool hostPrepared=false,manualMemoryPinned=true;
     uint64_t gmuRoot=0,gpuRoot=0;
@@ -114,7 +122,7 @@ public:
     std::vector<std::pair<uint64_t,uint32_t>> writes;
     DivoGPU(){devPool.next=GGD_CACHE_BYTES;registers[0x3d7e340]=3;}
     ~DivoGPU(){for(auto *p:allocations)if(p)p->release();if(tableMemory)tableMemory->release();
-        for(auto *p:devMemory)if(p)p->release();if(gpuTableMemory)gpuTableMemory->release();if(memstoreMemory)memstoreMemory->release();}
+        for(auto *p:devMemory)if(p)p->release();for(auto *p:devCpuMap)if(p)p->release();if(gpuTableMemory)gpuTableMemory->release();if(memstoreMemory)memstoreMemory->release();}
     bool prepareDevMemory(ArmSmmu4KRange *,size_t *);
     bool prepareMemory(const gg_pack *);
     int configureDevMappings();int mapDevAllocation(unsigned,bool=false);int mapDevAllocations(const unsigned *,unsigned);int premapDevPool();bool devPoolPremapped=false;int syncDevMappings();int auditDevMappings();

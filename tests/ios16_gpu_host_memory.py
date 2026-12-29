@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'ios16/gpu/DivoGPU.cpp').read_text()
-begin = source.index('static IOBufferMemoryDescriptor *gpuAllocateHostMemory(')
+begin = source.index('static unsigned gpuKernelVaProbe(')
 end = source.index('\nint DivoGPU::readRegister(', begin)
 fixture = r'''
 #include <cassert>
@@ -51,6 +51,13 @@ struct IOMemoryMap {
     void retain(){++refs;}
     void release(){if(!--refs)delete this;}
     void *getVirtualAddress(){return va;}
+};
+template<typename T> struct OSPtr {
+    T *p;
+    OSPtr(T *q=nullptr):p(q){}
+    OSPtr(const OSPtr &o):p(o.p){if(p)p->retain();}
+    ~OSPtr(){if(p)p->release();}
+    T *get() const {return p;}
 };
 extern "C" uint64_t kvtophys(uintptr_t va){return va?0x880000000ULL:0;}
 static unsigned allocated,freed,calls,failAt,badAt,badKind,cleanCalls,cleanFail;
@@ -91,7 +98,7 @@ struct IOBufferMemoryDescriptor {
     }
     void *getBytesNoCopy(){return kind==6?nullptr:kind==7?(char *)cpu+1:cpu;}
     size_t getLength(){return bytes;}
-    IOMemoryMap *createMappingInTask(void *,uint64_t,unsigned options,uint64_t,uint64_t) {
+    OSPtr<IOMemoryMap> createMappingInTask(void *,uint64_t,unsigned options,uint64_t,uint64_t) {
         assert(options==(kIOMapAnywhere|kIOMapWriteCombineCache));
         return new IOMemoryMap(cpu);
     }
@@ -107,6 +114,7 @@ public:
     IOBufferMemoryDescriptor *allocations[64]={},*tableMemory=nullptr;
     unsigned reservationCount=0,tablePages=0,leafPages=0,hfiIndex=0;bool hostPrepared=false;
     IOBufferMemoryDescriptor *devMemory[GGD_CHUNKS]={},*gpuTableMemory=nullptr;
+    IOMemoryMap *devCpuMap[GGD_CHUNKS]={};
     IOBufferMemoryDescriptor *memstoreMemory=nullptr;
     uint32_t memstoreFlags=0;bool memstoreMapped=false;
     uint64_t gmuRoot=0,gpuRoot=0;
