@@ -305,6 +305,7 @@ class DivoGPU : public IOService {
     int gpuClkCommand();
     int gpuHfiCp();
     int gpuHfiCpPrep();
+    int gpuHfiGxEnd();
     /* Persisted CP preparation state: the alloc/map/SQE step runs before GX
      * power-on (see gpuHfiCpPrep), because every syncDevMappings() after GX
      * is active intermittently wedges the device. */
@@ -1138,6 +1139,12 @@ void DivoGPU::hfiCommand(unsigned requests)
             }
         }
     }
+    if(requests&GGT_HFI_GXEND) {
+        IOLog("DIVO GPU HFI: gxend start gmu=%u smmu=%u pin=%u\n",
+            gmuActive,smmuActive,manualMemoryPinned);
+        int ge=gpuHfiGxEnd();
+        IOLog("DIVO GPU HFI: gxend code=%d\n",ge);
+    }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;
         for(unsigned q=1;q<=2;++q)for(unsigned packet=0;packet<8;++packet) {
@@ -1162,6 +1169,48 @@ void DivoGPU::hfiCommand(unsigned requests)
         gpuHfiBarrier(NULL);
         for(unsigned i=0;i<64;++i)IOLog("DIVO GPU HFI: log_word=%u value=%#x\n",i,p[i]);
     }
+}
+
+/* Ace5 gpu_block_stop() tail for the 3D core: halt the SQE, drop the OOB
+ * "keep GX powered" request (HOST2GMU_INTR_SET bit31), send the HFI
+ * PREPARE_SLUMBER (id 33) so the GMU releases its RPMh votes, wait for
+ * AO_GPU_CX_BUSY bit23 to clear, clear AO fence control (0x23b10) and report
+ * GFX_PWR_CLK_STATUS (0x1f8d0). Ace5 never leaves GX powered across commands:
+ * the next RAM kernel / display-power event finds GX abandoned mid-sequence
+ * and the whole block wedges. */
+int DivoGPU::gpuHfiGxEnd()
+{
+    if(!gmuActive || !gmuWindowMapped) {
+        IOLog("DIVO GPU HFI: gxend rejected reason=not-active gmu=%u window=%u\n",
+            gmuActive,gmuWindowMapped);
+        return 1;
+    }
+    struct ggh_io io={(volatile uint32_t *)allocations[hfiIndex]->getBytesNoCopy(),GGH_BYTES,GGH_IOVA,NULL,gpuHfiBarrier};
+    if(cpPrepDone) {
+        gguGxWrite(0x808u,3u);
+        IOLog("DIVO GPU HFI: gxend sqe halt rptr=%#x wptr=%#x\n",
+            gguGxRead(0x806u),gguGxRead(0x807u));
+    }
+    gmuWriteWord(this,0x1f994,1u<<31);gpuHfiBarrier(NULL);
+    if(manualMemoryPinned) {
+        uint32_t m[4];
+        hfiSequence=(hfiSequence+1)&4095;if(!hfiSequence)hfiSequence=1;
+        m[0]=(hfiSequence<<20)|(3u<<8)|33u;m[1]=1;m[2]=1;m[3]=0;
+        IOLog("DIVO GPU HFI: gxend slumber sign=%u send start\n",hfiSequence);
+        int e=ggh_send(&io,m,3);
+        IOLog("DIVO GPU HFI: gxend slumber send code=%d\n",e);
+        if(!e){platformWrite(0x3d7e650,1);gpuHfiBarrier(NULL);}
+    } else IOLog("DIVO GPU HFI: gxend slumber skipped pin=%u\n",manualMemoryPinned);
+    bool idle=false;uint32_t v=0;
+    for(unsigned i=0;i<1000;i++){v=0;gmuReadWord(this,0x23b0c,&v);if(!(v&(1u<<23))){idle=true;break;}IODelay(10);}
+    IOLog("DIVO GPU HFI: gxend cx_busy=%#x idle=%u\n",v,idle?1:0);
+    gmuWriteWord(this,0x23b10,0);
+    uint32_t gfx=0xffffffffu;
+    gmuReadWord(this,0x1f8d0,&gfx);
+    uint32_t rbbm=platformRead(0x3d00840);
+    IOLog("DIVO GPU HFI: gxend result=%d gfx_clk=%#x rbbm_status=%#x\n",
+        idle?0:2,gfx,rbbm);
+    return idle?0:2;
 }
 
 #include "divo_gpu_dev_impl.h"
