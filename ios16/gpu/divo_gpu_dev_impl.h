@@ -174,7 +174,14 @@ void DivoGPU::devCommand(const uint32_t *v)
             while(left) {uint32_t n=GGD_CHUNK-at%GGD_CHUNK;if(n>left)n=left;bzero(devPointer(at),n);at+=n;left-=n;}
         }
         size_t left=pack.asset[a].size,offset=0;
-        while(left){size_t n=GGD_CHUNK-b%GGD_CHUNK;if(n>left)n=left;memcpy(devPointer(b),pack.asset[a].data+offset,n);b+=n;offset+=n;left-=n;}
+        while(left){size_t n=GGD_CHUNK-b%GGD_CHUNK;if(n>left)n=left;
+            memcpy(devPointer(b),pack.asset[a].data+offset,n);
+            /* The GPU reads this asset through the SMMU, so the CPU's dirty
+             * lines must reach the PoC first. Without the clean the CP fetched
+             * stale/zero SQE microcode (CP_INTERRUPT_STATUS bit7, rptr stuck 0). */
+            if(!divo_gpu_cache_publish(devPointer(b),n)){code=8;break;}
+            b+=n;offset+=n;left-=n;}
+        if(code)break;
         __asm__ volatile("dsb ish" ::: "memory");
         if(ucode) {
             devUcode[owner]=true;
