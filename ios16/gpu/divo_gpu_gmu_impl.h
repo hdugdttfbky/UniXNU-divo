@@ -852,6 +852,7 @@ int DivoGPU::gpuHfiCp()
     IOLog("DIVO GPU HFI: cp cgc p2s=%d\n",p2s?1:0);
     if(!p2s)return 2;
     /* --- 4. IFPC / preemption register list page --------------------------- */
+    IOLog("DIVO GPU HFI: cp step4 clear start\n");
     for(unsigned zi=0;zi<0x1000u/4u;zi++)list[zi]=0;
     list[3]=(uint32_t)(sizeof(gguGxIfpc)/sizeof(gguGxIfpc[0]))|
         ((uint32_t)(sizeof(gguGxPreempt)/sizeof(gguGxPreempt[0]))<<8);
@@ -864,7 +865,7 @@ int DivoGPU::gpuHfiCp()
         uint32_t r=gguGxPreempt[i];
         list[at++]=r;list[at++]=gguGxRead(r);
       } }
-    IOLog("DIVO GPU HFI: cp step4 flush start\n");
+    IOLog("DIVO GPU HFI: cp step4 list filled\n");
     gguFlush(list,0x1000u);
     IOLog("DIVO GPU HFI: cp step4 list done\n");
     IOLog("DIVO GPU HFI: cp step5 regs start\n");
