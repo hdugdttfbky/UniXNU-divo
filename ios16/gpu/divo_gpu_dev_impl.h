@@ -173,6 +173,9 @@ void DivoGPU::devCommand(const uint32_t *v)
             uint32_t at=devPool.allocations[owner].offset,left=devPool.allocations[owner].bytes;
             while(left) {uint32_t n=GGD_CHUNK-at%GGD_CHUNK;if(n>left)n=left;bzero(devPointer(at),n);at+=n;left-=n;}
         }
+        /* The asset bytes are in place; from here on this allocation is the
+         * executable image, even if the following PoC publish fails. */
+        if(ucode) devUcode[owner]=true;
         size_t left=pack.asset[a].size,offset=0;
         while(left){size_t n=GGD_CHUNK-b%GGD_CHUNK;if(n>left)n=left;
             memcpy(devPointer(b),pack.asset[a].data+offset,n);
@@ -187,12 +190,9 @@ void DivoGPU::devCommand(const uint32_t *v)
             b+=n;offset+=n;left-=n;}
         if(code){platformPoisoned=true;break;}
         __asm__ volatile("dsb ish" ::: "memory");
-        if(ucode) {
-            devUcode[owner]=true;
-            if(devMappingsManaged && !devPoolPremapped) {
-                code=mapDevAllocation((unsigned)owner);
-                if(code){platformPoisoned=true;break;}
-            }
+        if(ucode && devMappingsManaged && !devPoolPremapped) {
+            code=mapDevAllocation((unsigned)owner);
+            if(code){platformPoisoned=true;break;}
         }
         IOLog("DIVO GPU DEV: asset=%u bytes=%lu\n",a,(unsigned long)pack.asset[a].size);break;
     }

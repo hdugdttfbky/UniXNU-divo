@@ -304,7 +304,10 @@ static void failures() {
         } else {
             // Failure before revocation leaves bytes untouched; failure after
             // revocation/copy preserves the sealed record and invalid leaves.
-            cleanFail=cleanCalls+1+2*(phase-3);
+            // Clean order in op 7 for a managed ucode asset: 4 revocation
+            // syncs, 1 asset PoC publish, 6 apply syncs. Phase 7 lands on the
+            // first apply sync so the leaves are mapped there.
+            cleanFail=cleanCalls+1+2*(phase-3)+(phase>=7?1:0);
             assert(command(s,7,GG_ASSET_SQE,a.offset+4092)==8);
             assert(s.devUcode[index]==(phase>=5));
             if(phase<5)assert(*(uint32_t *)s.devPointer(a.offset)==0x5a5a5a5a);
