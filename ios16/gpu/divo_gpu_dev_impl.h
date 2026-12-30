@@ -185,7 +185,7 @@ void DivoGPU::devCommand(const uint32_t *v)
               if(top>limit)top=limit;
               if(!divo_gpu_cache_publish(devPointer(base),(size_t)(top-base))){code=8;break;} }
             b+=n;offset+=n;left-=n;}
-        if(code)break;
+        if(code){platformPoisoned=true;break;}
         __asm__ volatile("dsb ish" ::: "memory");
         if(ucode) {
             devUcode[owner]=true;
