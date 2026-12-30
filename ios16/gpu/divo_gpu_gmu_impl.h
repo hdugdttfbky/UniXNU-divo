@@ -1253,6 +1253,79 @@ int DivoGPU::gpuHfiCoh()
     return 0;
 }
 
+/* CP fence interrupt route probe, after TB520FU NativeAdrenoIrq
+ * (RBBM_INT_0_MASK 0x38, A7XX enable set 0x33d283c2 including CACHE_FLUSH_TS
+ * bit20) and NativeAdrenoRing.emitFence (CP_EVENT_WRITE7 0x46 with event 0x31,
+ * WRITE_ENABLED bit27 and the IRQ bit31). This is the hardware half of the
+ * stagePublishGraphics armcpu_spi_attach() step: can one fenced event raise a
+ * pending bit that the AO mirror (0x23b15) reports, and can the clear command
+ * (0x37) take it away? The real GIC SPI is not touched; polling stays the only
+ * consumer.
+ *
+ * RBBM_INT_0_STATUS (0x201) is decoded from the internal register map but the
+ * pending check deliberately uses the AO mirror. Reading 0x201 requires a
+ * KEEPALIVE in the vendor handler; see scripts/gpu_terminal_diagnostics.py. */
+int DivoGPU::gpuHfiIrq()
+{
+    if(!manualMemoryPinned || !cpPrepDone || !devMappingsManaged) {
+        IOLog("DIVO GPU IRQ: rejected reason=not-ready pin=%u cp=%u managed=%u\n",
+            manualMemoryPinned?1u:0u,cpPrepDone?1u:0u,devMappingsManaged?1u:0u);
+        return 1;
+    }
+    const uint32_t a750Mask=0x33d283c2u; /* A7XX_INT_MASK (CACHE_FLUSH_TS bit20) */
+    uint32_t *ring=(uint32_t *)devPointer(devPool.allocations[cpRingI].offset);
+    volatile uint32_t *mp=(volatile uint32_t *)devPointer(devPool.allocations[cpMemI].offset);
+    uint32_t mem_iova=GGD_IOVA(devPool.allocations[cpMemI].offset);
+    if(!ring||!mp) return 4;
+    /* Mask is cleared by the CP bring-up; read, program the enable set, verify. */
+    uint32_t m0=gguGxRead(0x038u);
+    gguGxWrite(0x038u,a750Mask);gpuHfiBarrier(NULL);
+    uint32_t m1=gguGxRead(0x038u);
+    IOLog("DIVO GPU IRQ: mask before=%#x after=%#x expect=%#x\n",m0,m1,a750Mask);
+    if(m1!=a750Mask) { if(m1)gguGxWrite(0x038u,0u); return 5; }
+    /* Clear stale pending bits and sample the AO mirror as the pre-state. */
+    gguGxWrite(0x037u,0xffffffffu);gpuHfiBarrier(NULL);
+    uint32_t ao0=0;gmuReadWord(this,0x23b15,&ao0);
+    IOLog("DIVO GPU IRQ: ao_mirror before=%#x\n",ao0);
+    uint32_t ao1=0;bool armed=false,cleared=false;
+    {
+        uint32_t wp=gguGxRead(0x807u);
+        if(wp>=GGU_CP_RING_BYTES/4u-10u){gguGxWrite(0x038u,0u);return 8;}
+        unsigned at=wp;
+        ring[at++]=gguPm4(0x46u,4u);
+        ring[at++]=0x31u|(1u<<27)|(1u<<31);
+        ring[at++]=mem_iova+4u; ring[at++]=0u; ring[at++]=0x11223344u;
+        unsigned wptr=at;
+        if(!gguFlush(ring,GGU_CP_RING_BYTES)){gguGxWrite(0x038u,0u);return 6;}
+        gguGxWrite(0x807u,wptr);
+        bool ok=gguCpWaitFence(mp,wptr,0x11223344u);
+        IOLog("DIVO GPU IRQ: fence done=%d mp1=%u rptr=%u wptr=%u hw_fault=%#x\n",
+            ok?1:0,mp[1],gguGxRead(0x806u),gguGxRead(0x807u),gguGxRead(0x821u));
+        if(!ok){gguGxWrite(0x038u,0u);return 9;}
+        /* The event has retired; poll the AO mirror for the pending bit. */
+        for(unsigned i=0;i<60;i++) {
+            gmuReadWord(this,0x23b15,&ao1);
+            if(ao1) { armed=true; break; }
+            IODelay(100);
+        }
+        gguGxWrite(0x037u,0xffffffffu);gpuHfiBarrier(NULL);
+        for(unsigned i=0;i<60;i++) {
+            gmuReadWord(this,0x23b15,&ao1);
+            if(!ao1) { cleared=true; break; }
+            IODelay(100);
+        }
+        IOLog("DIVO GPU IRQ: ao_mirror after clear=%#x asserted=%d cleared=%d\n",
+            ao1,armed?1:0,cleared?1:0);
+    }
+    gguGxWrite(0x038u,0u);
+    uint32_t m2=gguGxRead(0x038u);
+    IOLog("DIVO GPU IRQ: mask restored=%#x (expect 0)\n",m2);
+    if(m2!=0u) return 5;
+    if(!armed||!cleared) { IOLog("DIVO GPU IRQ: result=partial armed=%d cleared=%d\n",armed?1:0,cleared?1:0); return 10; }
+    IOLog("DIVO GPU IRQ: result=ok mask+fenceIRQ+clear verified\n");
+    return 0;
+}
+
 int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
 {
     (void)a;(void)b;(void)d;
