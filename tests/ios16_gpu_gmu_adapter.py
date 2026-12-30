@@ -36,6 +36,7 @@ void IODelay(unsigned);
 void *IOMalloc(size_t);
 void IOFree(void *, size_t);
 void IOLog(const char *, ...);
+extern "C" uint64_t kvtophys(uintptr_t va);
 #include "divo_gpu_platform.h"
 #include "divo_gpu_dev.h"
 #include "divo_gpu_pack.h"

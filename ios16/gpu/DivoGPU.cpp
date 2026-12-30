@@ -1083,6 +1083,10 @@ void DivoGPU::hfiCommand(unsigned requests)
     if(requests&GGT_HFI_CP) {
         int r=gpuHfiCp();
         IOLog("DIVO GPU HFI: cp code=%d\n",r);
+        if(r) {
+            int ge=gpuHfiGxEnd();
+            IOLog("DIVO GPU HFI: cp failure gxend code=%d\n",ge);
+        }
     }
     if(requests&GGT_HFI_GX) {
         if(!manualMemoryPinned || !gmuActive || !smmuActive) {
@@ -1139,11 +1143,11 @@ void DivoGPU::hfiCommand(unsigned requests)
                 IODelay(100);
             }
             IOLog("DIVO GPU HFI: gx vote id=30 code=%d ack=%d status=%#x\n",e,ack,status);
+            int ok=0;
             if(!e && ack && !status) {
                 uint32_t v=0;
                 gmuWriteWord(this,0x1f994,1u<<30);gpuHfiBarrier(NULL);
                 IOLog("DIVO GPU HFI: gx oob request sent\n");
-                int ok=0;
                 for(unsigned i=0;i<2000;i++){gmuReadWord(this,0x1f992,&v);if(v&(1u<<31)){ok=1;break;}IODelay(10);}
                 IOLog("DIVO GPU HFI: gx oob poll ok=%d raw=%#x\n",ok,v);
                 uint32_t ack1=0;gmuReadWord(this,0x1f992,&ack1);
@@ -1153,18 +1157,16 @@ void DivoGPU::hfiCommand(unsigned requests)
                 uint32_t rbbm=platformRead(0x3d00840),rbbm3=platformRead(0x3d0084c);
                 IOLog("DIVO GPU HFI: gx oob ack=%d raw=%#x gfx_clk=%#x rbbm_status=%#x rbbm_status3=%#x after=%#x\n",
                     ok,ack1,gfx,rbbm,rbbm3,ack2);
-                /* Run the CP register/ring sequence immediately after GX
-                 * power-on in this same command: leaving GX powered and idle
-                 * for tens of seconds (system display-power events happen in
-                 * between) has been followed by a wedged GMU-window read on
-                 * the next command. The CP page tables/SQE are already
-                 * prepared (cp.prep ran before the vote), so this path does no
-                 * SMMU syncs. */
-                if(ok && cpPrepDone) {
-                    IOLog("DIVO GPU HFI: gx cp followup\n");
-                    int r=gpuHfiCp();
-                    IOLog("DIVO GPU HFI: gx cp code=%d\n",r);
-                }
+            }
+            /* Run the CP register/ring sequence only through the separate
+             * gpu.hfi.cp command. Holding GX powered across a long register
+             * sequence in the same command has repeatedly wedged the GMU
+             * window; splitting also lets the failure path release GX. */
+            if(!ok) {
+                gmuWriteWord(this,0x1f994,1u<<31);gpuHfiBarrier(NULL);
+                IOLog("DIVO GPU HFI: gx failed; releasing GX\n");
+                int ge=gpuHfiGxEnd();
+                IOLog("DIVO GPU HFI: gx failure gxend code=%d\n",ge);
             }
         }
     }

@@ -670,13 +670,43 @@ static const uint32_t gguGxPreempt[] = {
 enum { GGU_CP_RING_BYTES=0x8000u };
 #define GGD_IOVA(off) (0x61000000u+(uint32_t)(off))
 /* Cache maintenance for DMA-shared pages: clean+invalidate by VA per line,
- * then dsb sy. Without this the CPU may read stale zeros or publish stale
- * lines to the GPU (Ace 5's a750_flush does the same). */
-static void gguFlush(void *p, size_t n)
+ * then dsb ish. Without this the CPU may read stale zeros or publish stale
+ * lines to the GPU (Ace 5's a750_flush does the same).
+ *
+ * The panic backtrace on run22/23/24/29 showed `dc civac, x8` faulting with
+ * FAR equal to the low 32 bits of a valid TTBR1 kernel VA (e.g. x27 =
+ * 0xffffffe599a908000, FAR = 0x9a908000). Guard the VA before maintenance,
+ * use a full 64-bit register operand for every line and use `dc cvac` on the
+ * clean-only publication path so a half-completed GX power transition cannot
+ * turn a cache clean into an outer-domain read fault. */
+static int gguFlush(void *p, size_t n)
 {
-    uintptr_t q=(uintptr_t)p&~63u;
-    for(;q<(uintptr_t)p+n;q+=64u) __asm__ volatile("dc civac, %0"::"r"(q):"memory");
+    uintptr_t start=(uintptr_t)p, end, q;
+    uint64_t ctr, pa;
+    size_t line;
+    if(!p || !n || start<0xffff000000000000ULL || n>(uintptr_t)-1-start) {
+        IOLog("DIVO GPU HFI: gguFlush reject p=%p n=%lu\n",p,(unsigned long)n);
+        return 0;
+    }
+    pa=kvtophys(start);
+    if(!pa) {
+        IOLog("DIVO GPU HFI: gguFlush unmapped p=%p n=%lu\n",p,(unsigned long)n);
+        return 0;
+    }
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    line=(size_t)4<<((ctr>>16)&15);
+    if(line>4096) {
+        IOLog("DIVO GPU HFI: gguFlush bad line=%lu p=%p\n",(unsigned long)line,p);
+        return 0;
+    }
+    start&=~(uintptr_t)(line-1);
+    end=((uintptr_t)p+n-1)&~(uintptr_t)(line-1);
+    for(q=start;;q+=line) {
+        __asm__ volatile("dc cvac, %0" :: "r"(q) : "memory");
+        if(q==end)break;
+    }
     __asm__ volatile("dsb ish":::"memory");
+    return 1;
 }
 static unsigned gguCpFence(uint32_t *ring, unsigned at, uint32_t memptrs_iova,
     uint32_t fence)
@@ -699,7 +729,7 @@ static unsigned gguCpMemWrite(uint32_t *ring, unsigned at, uint32_t dst, uint32_
 bool DivoGPU::gguCpWaitFence(volatile uint32_t *mp, unsigned wptr, uint32_t fence)
 {
     for(unsigned i=0;i<2000;i++) {
-        gguFlush((void *)mp,64u);
+        if(!gguFlush((void *)mp,64u))return false;
         uint32_t rptr=gguGxRead(0x806u);
         if(mp[1]==fence && rptr==wptr)return true;
         IODelay(100);
@@ -866,7 +896,7 @@ int DivoGPU::gpuHfiCp()
         list[at++]=r;list[at++]=gguGxRead(r);
       } }
     IOLog("DIVO GPU HFI: cp step4 list filled\n");
-    gguFlush(list,0x1000u);
+    if(!gguFlush(list,0x1000u))return 3;
     IOLog("DIVO GPU HFI: cp step4 list done\n");
     IOLog("DIVO GPU HFI: cp step5 regs start\n");
     /* --- 5. SQE instruction base and CP ring register block ---------------- */
@@ -892,7 +922,7 @@ int DivoGPU::gpuHfiCp()
           0x94bu,3u,0x20000000u,2u,list_iova,0u,1u<<31};
       for(unsigned i=0;i<sizeof(init)/sizeof(init[0]);i++)ring[i]=init[i];
       unsigned wptr=gguCpFence(ring,sizeof(init)/sizeof(init[0]),mem_iova,1u);
-      gguFlush(ring,GGU_CP_RING_BYTES);
+      if(!gguFlush(ring,GGU_CP_RING_BYTES))return 6;
       IOLog("DIVO GPU HFI: cp ring prepared dwords=%u\n",wptr);
       /* --- 6. SQE halt release and ring publish --------------------------- */
       IOLog("DIVO GPU HFI: cp step6 publish start\n");
@@ -906,10 +936,10 @@ int DivoGPU::gpuHfiCp()
       if(!at)return 8;
       unsigned wptr2=gguCpFence(ring,at,mem_iova,2u);
       if(!wptr2)return 8;
-      gguFlush(ring,GGU_CP_RING_BYTES);
+      if(!gguFlush(ring,GGU_CP_RING_BYTES))return 8;
       gguGxWrite(0x807u,wptr2);
       bool f2=gguCpWaitFence(mp,wptr2,2u);
-      gguFlush((void *)sc,0x200u);
+      if(!gguFlush((void *)sc,0x200u))return 9;
       uint32_t got=*(volatile uint32_t *)((uint8_t *)sc+0x100);
       bool idle=gguCpIdle();
       IOLog("DIVO GPU HFI: cp fence2 done=%d mp1=%u scratch_dma=%#x expected=%#x idle=%d rbbm=%#x\n",
