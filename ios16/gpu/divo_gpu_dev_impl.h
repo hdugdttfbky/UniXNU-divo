@@ -176,7 +176,14 @@ void DivoGPU::devCommand(const uint32_t *v)
         /* The asset bytes are in place; from here on this allocation is the
          * executable image, even if the following PoC publish fails. */
         if(ucode) devUcode[owner]=true;
-        size_t left=pack.asset[a].size,offset=0;
+        /* KGSL SQE/AQE firmware blobs carry a 4-byte header (FW_HEAD) ahead of
+         * the executable microcode; TB520FU's stageGpuDma() copies from
+         * data + sizeof(uint32_t). Leaving the header in place shifted every
+         * SQE instruction by 4 bytes, so the CP fetched garbage and raised
+         * CP_INTERRUPT_STATUS bit7 while RPTR stayed 0. */
+        size_t head=ucode?4u:0u;
+        if(pack.asset[a].size<=head){code=4;break;}
+        size_t left=pack.asset[a].size-head,offset=head;
         while(left){size_t n=GGD_CHUNK-b%GGD_CHUNK;if(n>left)n=left;
             memcpy(devPointer(b),pack.asset[a].data+offset,n);
             /* The GPU reads this asset through the SMMU, so the CPU's dirty

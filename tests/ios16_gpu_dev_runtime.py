@@ -247,8 +247,11 @@ static void seal(bool managed,unsigned asset,bool split,bool cached=false) {
     unsigned start=cleanCalls;assert(!command(s,7,asset,target));
     if(managed)assert(changedAt==start+5);watchByte=nullptr;
     assert(s.devUcode[index]);
+    /* SQE/AQE assets carry the 4-byte KGSL FW_HEAD ahead of the microcode;
+     * op 7 copies from data+4 like TB520FU stageGpuDma(). */
+    const size_t head=(asset==GG_ASSET_SQE||asset==GG_ASSET_AQE)?4u:0u;
     for(uint32_t i=0;i<a.bytes;i++) {
-        uint8_t expected=i>=4092 && i-4092<decoded.asset[asset].size?decoded.asset[asset].data[i-4092]:0;
+        uint8_t expected=i>=4092 && (i-4092)+head<decoded.asset[asset].size?decoded.asset[asset].data[(i-4092)+head]:0;
         assert(*s.devPointer(a.offset+i)==expected);
     }
     auto saved=bytes(s,a.offset,a.bytes);
