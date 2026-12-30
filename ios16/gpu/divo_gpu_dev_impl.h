@@ -178,8 +178,12 @@ void DivoGPU::devCommand(const uint32_t *v)
             memcpy(devPointer(b),pack.asset[a].data+offset,n);
             /* The GPU reads this asset through the SMMU, so the CPU's dirty
              * lines must reach the PoC first. Without the clean the CP fetched
-             * stale/zero SQE microcode (CP_INTERRUPT_STATUS bit7, rptr stuck 0). */
-            if(!divo_gpu_cache_publish(devPointer(b),n)){code=8;break;}
+             * stale/zero SQE microcode (CP_INTERRUPT_STATUS bit7, rptr stuck 0).
+             * Publish on the 16 KiB page contract the host fixture enforces. */
+            { uint32_t base=b&~0x3fffu,top=(b+(uint32_t)n+0x3fffu)&~0x3fffu;
+              uint32_t limit=(b/GGD_CHUNK+1)*GGD_CHUNK;
+              if(top>limit)top=limit;
+              if(!divo_gpu_cache_publish(devPointer(base),(size_t)(top-base))){code=8;break;} }
             b+=n;offset+=n;left-=n;}
         if(code)break;
         __asm__ volatile("dsb ish" ::: "memory");
