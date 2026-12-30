@@ -640,20 +640,23 @@ static const struct ggu_gx_pair gguGxPairs[] = {
     {0x0f801,0u},{0x0f802,0xfffff000u},
     {0x23b09,0x20202u},{0x23b0a,0x10111u},{0x23b0b,0x5555u},
 };
-static const uint32_t gguGxProtected[48][3] = {
-    {0x00000,0x004ff,0},{0x0050b,0x00563,0},{0x00584,0x006c1,0},{0x00706,0x00706,0},
-    {0x00720,0x0073f,0},{0x00760,0x007ff,0},{0x00800,0x00882,1},{0x008a0,0x008a8,1},
-    {0x008ab,0x00a40,0},{0x00900,0x0094d,1},{0x0098d,0x00a3f,1},{0x00a41,0x00bff,1},
-    {0x00df0,0x00df1,1},{0x00e01,0x00e01,1},{0x00e07,0x00e0f,1},{0x02840,0x03cc3,1},
-    {0x03cc4,0x05cc3,0},{0x08630,0x087ff,1},{0x08e00,0x08e00,1},{0x08e08,0x08e08,1},
-    {0x08e50,0x08e6f,1},{0x08e79,0x09100,1},{0x09624,0x097ff,1},{0x09b0b,0x09dff,0},
-    {0x09e1a,0x09e1b,1},{0x09e40,0x09e40,1},{0x09e64,0x09e64,1},{0x09e70,0x09e71,1},
-    {0x09e78,0x09fff,1},{0x0a630,0x0a7ff,1},{0x0ae02,0x0ae02,1},{0x0ae50,0x0ae5f,1},
-    {0x0ae66,0x0ae69,1},{0x0ae6f,0x0ae72,1},{0x0b602,0x0b607,1},{0x0ec00,0x0fbff,1},
-    {0x0fc00,0x11bff,0},{0x18400,0x1857f,0},{0x18580,0x1a57f,1},{0x1a580,0x1c57f,1},
-    {0x1c580,0x1e57f,1},{0x1f400,0x1f843,1},{0x1f844,0x1f8b7,0},{0x1f87f,0x1f8a2,1},
-    {0x1f8b8,0x218b7,1},{0x27800,0x2787f,1},{0x27880,0x27c01,0},{0x27c02,0x27c02,1},
+/* NativeAdrenoA740Protect from TB520FU's NativeAdrenoA740HwInit.h (generated
+ * from a6xx_catalog.c a740_protect). {CP_PROTECT index, exact register value}.
+ * The previous range table shifted every entry after index 1 and let the CP
+ * hit a protected register (CP_INTERRUPT_STATUS bit7) before reading the ring. */
+static const uint32_t gguGxProtected[][2] = {
+    {0,0x13fc0000u},{1,0x0160050bu},{2,0x8000050eu},{3,0x80000510u},{4,0x80000534u},
+    {5,0x027405fbu},{6,0x87a40699u},{7,0x802008a0u},{8,0x809008abu},{9,0x800408deu},
+    {10,0x052c08e7u},{11,0x81340900u},{12,0x82c8098du},{13,0x86f80a41u},{14,0x80040df0u},
+    {15,0x80000e01u},{16,0x80200e07u},{17,0x830c3c00u},{18,0x7ffc3cc4u},{19,0x873c8630u},
+    {20,0x80008e00u},{21,0x80008e08u},{22,0x807c8e50u},{23,0x8a008e80u},{24,0x876c9624u},
+    {25,0x80009e40u},{26,0x80349e64u},{27,0x861c9e78u},{28,0x873ca630u},{29,0x8000ae02u},
+    {30,0x803cae50u},{31,0x800cae66u},{32,0x800cae6fu},{33,0x800cb604u},{34,0xbffcec00u},
+    {35,0x7ffcfc00u},{36,0x814d8400u},{37,0x00118454u},{38,0xfffd8459u},{39,0xfffda459u},
+    {40,0xfffdc459u},{41,0x910df400u},{42,0x01edf844u},{43,0x8001f860u},{44,0x80a9f878u},
+    {47,0x8001f8c0u},
 };
+#define GGU_GX_PROTECTED_N (sizeof(gguGxProtected)/sizeof(gguGxProtected[0]))
 static const uint32_t gguGxIfpc[] = {
     0x0b604,0x0ae02,0x00843,0x0084f,0x00b09,
     0x00850,0x00851,0x00852,0x00853,0x00854,0x00855,0x00856,0x00857,
@@ -874,9 +877,9 @@ int DivoGPU::gpuHfiCp()
         gguGxWrite(0x08602u,3u<<5);
     }
     gguGxWrite(0x00a00u,0u);
-    for(unsigned i=0;i<48u;i++) {
+    for(unsigned i=0;i<GGU_GX_PROTECTED_N;i++) {
         const uint32_t *pr=gguGxProtected[i];
-        gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
+        gguGxWrite(0x850u+pr[0],pr[1]);
     }
     IOLog("DIVO GPU HFI: cp step1 gxconfig done\n");
     /* --- 1b. Clock-gating controller global sequence (Ace5 order: right
@@ -981,9 +984,9 @@ int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
         IOLog("DIVO GPU DIAG: step2 gxpair done\n");
         { uint32_t v=gguGxRead(0x8e28u); gguGxWrite(0x8e28u,v|(1u<<19)); }
         { uint32_t v=gguGxRead(0x3c00u); gguGxWrite(0x3c00u,(v&~(7u<<29))|(1u<<29)); }
-        for(unsigned i=0;i<48u;i++) {
+        for(unsigned i=0;i<GGU_GX_PROTECTED_N;i++) {
             const uint32_t *pr=gguGxProtected[i];
-            gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
+            gguGxWrite(0x850u+pr[0],pr[1]);
         }
         IOLog("DIVO GPU DIAG: step2 protected done\n");
         return 0; }
