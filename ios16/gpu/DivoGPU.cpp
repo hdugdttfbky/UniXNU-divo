@@ -493,15 +493,15 @@ static IOBufferMemoryDescriptor *gpuAllocateHostMemory(size_t bytes,bool shared=
     IOBufferMemoryDescriptor *md=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
         kIODirectionInOut|kIOMemoryHostPhysicallyContiguous|kIOMemoryMapperNone|
         (shared?kIOMapWriteCombineCache:kIOMapCopybackCache),bytes,0x4000);
-    if(md) {
-        IOByteCount contig=0;
-        uint64_t pa=md->getPhysicalSegment(0,&contig,kIOMemoryMapperNone);
-        void *cpu=md->getBytesNoCopy();
-        uint64_t mappedPA=0;
-        unsigned kind=gpuKernelVaProbe(cpu,&mappedPA);
-        IOLog("DIVO GPU HOST MEM: bytes=%lu shared=%u cpu=%p pa=%#llx kvtophys=%#llx kernel_va=%u mapping=%u\n",
-            (unsigned long)bytes,shared?1:0,cpu,(unsigned long long)pa,
-            (unsigned long long)mappedPA,cpu&&((uintptr_t)cpu>=0xffff000000000000ULL)?1:0,kind);
+    if(md && md->getBytesNoCopy()) {
+        /* One-time sanity check on the first allocation: verify the CPU VA
+         * has a valid kernel Stage 1 translation before any GX access. */
+        static unsigned checked=0;
+        if(!checked++) {
+            uint64_t mappedPA=0;
+            unsigned kind=gpuKernelVaProbe(md->getBytesNoCopy(),&mappedPA);
+            if(kind!=1)IOLog("DIVO GPU HOST MEM: unexpected kernel mapping=%u cpu=%p\n",kind,md->getBytesNoCopy());
+        }
     }
     return md;
 }

@@ -15,13 +15,16 @@ bool DivoGPU::prepareDevMemory(ArmSmmu4KRange *ranges,size_t *count)
         void *cpu=devMemory[i]?devMemory[i]->getBytesNoCopy():NULL;
         if(!gpuHostRangeValid(cpu,pa,contiguous,GGD_CHUNK))return false;
         bzero(cpu,GGD_CHUNK);
-        /* Validate the CPU VA/PA backing of the GPU SMMU pre-map without
-         * creating a second cache-attribute alias for the same physical pages. */
-        uint64_t cpuPA=0;
-        unsigned cpuKind=gpuKernelVaProbe(cpu,&cpuPA);
-        IOLog("DIVO GPU DEV POOL: chunk=%u cpu=%p kvtophys=%#llx kernel_va=%u mapping=%u pa=%#llx\n",
-            i,cpu,(unsigned long long)cpuPA,
-            cpu&&((uintptr_t)cpu>=0xffff000000000000ULL)?1:0,cpuKind,(unsigned long long)pa);
+        /* One-time kernel Stage 1 sanity check; avoid per-allocation IOLog
+         * traffic during GX/CP bring-up. */
+        static unsigned checked=0;
+        if(!checked++) {
+            uint64_t cpuPA=0;
+            unsigned cpuKind=gpuKernelVaProbe(cpu,&cpuPA);
+            IOLog("DIVO GPU DEV POOL: chunk=%u cpu=%p kvtophys=%#llx kernel_va=%u mapping=%u pa=%#llx\n",
+                i,cpu,(unsigned long long)cpuPA,
+                cpu&&((uintptr_t)cpu>=0xffff000000000000ULL)?1:0,cpuKind,(unsigned long long)pa);
+        }
         gpu[i]={GGD_BASE+(uint64_t)i*GGD_CHUNK,pa,GGD_CHUNK,15,0,2};
         ranges[(*count)++]=gpu[i];
         if(i==0) {ArmSmmu4KRange cached=gpu[i];cached.iova=GGD_CACHE;ranges[(*count)++]=cached;}
@@ -63,13 +66,9 @@ uint8_t *DivoGPU::devPointer(uint32_t at)
     uint8_t *p=cpu+off;
     uint64_t mappedPA=0;
     unsigned kind=gpuKernelVaProbe(p,&mappedPA);
-    static unsigned probeLogged=0;
-    if(kind!=1 || probeLogged<12) {
-        ++probeLogged;
-        IOLog("DIVO GPU DEV POINTER: at=%#x cpu=%p kvtophys=%#llx kernel_va=%u mapping=%u\n",
-            at,p,(unsigned long long)mappedPA,
-            ((uintptr_t)p>=0xffff000000000000ULL)?1:0,kind);
-    }
+    if(kind!=1)IOLog("DIVO GPU DEV POINTER: BAD at=%#x cpu=%p kvtophys=%#llx kernel_va=%u mapping=%u\n",
+        at,p,(unsigned long long)mappedPA,
+        ((uintptr_t)p>=0xffff000000000000ULL)?1:0,kind);
     return p;
 }
 /* HOST_INIT is not a CPU write permission. Only ownership and sealed UCODE
