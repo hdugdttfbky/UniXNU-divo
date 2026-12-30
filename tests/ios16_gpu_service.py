@@ -218,6 +218,7 @@ public:
     int gpuHfiCpPrep(){return 1;}
     int gpuHfiGxEnd(){return 1;} /* IOKit + GMU window absent */
     int gpuHfiZap(){return 1;} /* SCM/PAS transport absent */
+    int gpuHfiTtbr0(){return 1;} /* SMMU table switch absent */
     bool zapAuthenticated=false;
     bool cpPrepDone=false;
     unsigned cpRingI=0, cpMemI=0, cpScratchI=0, cpListI=0;

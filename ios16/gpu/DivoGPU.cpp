@@ -135,6 +135,8 @@ class DivoGPU : public IOService {
     int memstoreRead(uint32_t);
     int auditMemstoreMappings();
     IOBufferMemoryDescriptor *secureData[GGS_SEC_SEGMENTS],*secureTables,*scmMemory,*zapMetadata;
+    IOBufferMemoryDescriptor *ttbr0Table; uint64_t ttbr0Root; bool ttbr0Built;
+    ArmSmmu4KRange gpuRanges[GGD_CHUNKS+1]; unsigned gpuRangeCount;
     IOMemoryDescriptor *platformMemory[4],*zapMemory;
     IOMemoryMap *platformMaps[4],*zapMap;
     uint64_t securePA[GGS_SEC_SEGMENTS],secureRoot,scmPA,zapMetadataPA;
@@ -310,6 +312,7 @@ class DivoGPU : public IOService {
     int gpuHfiCpPrep();
     int gpuHfiGxEnd();
     int gpuHfiZap();
+    int gpuHfiTtbr0();
     /* Persisted CP preparation state: the alloc/map/SQE step runs before GX
      * power-on (see gpuHfiCpPrep), because every syncDevMappings() after GX
      * is active intermittently wedges the device. */
@@ -361,6 +364,8 @@ bool DivoGPU::init(OSDictionary *dictionary)
     bzero(secureData,sizeof(secureData));bzero(securePA,sizeof(securePA));bzero(secureSlots,sizeof(secureSlots));
     bzero(platformMemory,sizeof(platformMemory));bzero(platformMaps,sizeof(platformMaps));bzero(&scmState,sizeof(scmState));
     secureTables=scmMemory=zapMetadata=NULL;zapMemory=NULL;zapMap=NULL;
+    ttbr0Table=NULL;ttbr0Root=0;ttbr0Built=false;
+    bzero(gpuRanges,sizeof(gpuRanges));gpuRangeCount=0;
     secureRoot=scmPA=zapMetadataPA=0;platformEpoch=platformSnapshotSequence=0;
     platformPrepared=platformOwned=platformPoisoned=secureContextActive=zapAuthenticated=secureOwnershipReady=false;
     devMappingsManaged=false;devPoolPremapped=false;bzero(devUcode,sizeof(devUcode));
@@ -1199,6 +1204,12 @@ void DivoGPU::hfiCommand(unsigned requests)
             gmuActive,smmuActive,manualMemoryPinned,cpPrepDone?1u:0u);
         int zr=gpuHfiZap();
         IOLog("DIVO GPU HFI: zap code=%d authenticated=%u\n",zr,zapAuthenticated?1u:0u);
+    }
+    if(requests&GGT_HFI_TTBR0) {
+        IOLog("DIVO GPU HFI: ttbr0 start smmu=%u managed=%u cp=%u\n",
+            smmuActive,devMappingsManaged,cpPrepDone?1u:0u);
+        int tr=gpuHfiTtbr0();
+        IOLog("DIVO GPU HFI: ttbr0 code=%d\n",tr);
     }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;

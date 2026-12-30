@@ -52,6 +52,8 @@ bool DivoGPU::prepareDevMemory(ArmSmmu4KRange *ranges,size_t *count)
     void *cpu=gpuTableMemory?gpuTableMemory->getBytesNoCopy():NULL;
     if(!gpuHostRangeValid(cpu,gpuRoot,contiguous,128*4096))return false;
     bzero(cpu,128*4096);
+    for(unsigned i=0;i<GGD_CHUNKS+1;i++)gpuRanges[i]=gpu[i];
+    gpuRangeCount=GGD_CHUNKS+1;
     ArmSmmu4KConfig config={32,36,gpuRoot,65536};ArmSmmu4KResult result;
     if(ArmSmmu4KBuild(&config,gpu,GGD_CHUNKS+1,(uint64_t *)cpu,128,&result)!=ArmSmmu4KSuccess)return false;
     smmuGpuConfig=config;smmuGpuTables=result;

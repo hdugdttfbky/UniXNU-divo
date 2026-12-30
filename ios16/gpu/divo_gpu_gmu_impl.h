@@ -1076,6 +1076,126 @@ int DivoGPU::gpuHfiZap()
     return 0;
 }
 
+/* TTBR0 switch self-test, the hardware core of TB520FU's stageClientVmCheck().
+ * Build a second GPU page table (same ranges, different physical root), install
+ * it with ArmSmmu4KWriteContextTtbr0 (context bank +0x20), prove the CP still
+ * translates through it by writing a known word, then restore the original
+ * root and prove again. Keeps the ASID (0x752) fixed, so syncing the TLB is
+ * done with TLBIASID via ArmSmmu4KSyncContextTlb after each switch. */
+int DivoGPU::gpuHfiTtbr0()
+{
+    if(!smmuActive || !smmuConfigured || !gpuRoot || !gpuTableMemory || !gpuRangeCount) {
+        IOLog("DIVO GPU TTBR0: rejected reason=smmu-not-ready active=%u configured=%u root=%#llx ranges=%u\n",
+            smmuActive?1u:0u,smmuConfigured?1u:0u,(unsigned long long)gpuRoot,gpuRangeCount);
+        return 1;
+    }
+    uint64_t ctx=smmuGpuState.context.context_offset;
+    if(!ctx) {
+        IOLog("DIVO GPU TTBR0: rejected reason=no-context-offset\n");
+        return 1;
+    }
+    if(!cpPrepDone) {
+        int pr=gpuHfiCpPrep();
+        if(pr){IOLog("DIVO GPU TTBR0: cp prep failed code=%d\n",pr);return pr;}
+    }
+    if(!ttbr0Built) {
+        ttbr0Table=gpuAllocateHostMemory(128*4096);
+        IOByteCount span=0;
+        ttbr0Root=ttbr0Table?ttbr0Table->getPhysicalSegment(0,&span,kIOMemoryMapperNone):0;
+        void *hcpu=ttbr0Table?ttbr0Table->getBytesNoCopy():NULL;
+        if(!gpuHostRangeValid(hcpu,ttbr0Root,span,128*4096)) {
+            IOLog("DIVO GPU TTBR0: table allocation failed\n");
+            return 4;
+        }
+        bzero(hcpu,128*4096);
+        ArmSmmu4KConfig cfg={32,36,ttbr0Root,65536}; ArmSmmu4KResult res;
+        ArmSmmu4KStatus st=ArmSmmu4KBuild(&cfg,gpuRanges,gpuRangeCount,(uint64_t *)hcpu,128,&res);
+        if(st!=ArmSmmu4KSuccess) {
+            IOLog("DIVO GPU TTBR0: build failed code=%u\n",(unsigned)st);
+            return 4;
+        }
+        if(!divo_gpu_cache_publish(hcpu,128*4096)) {
+            IOLog("DIVO GPU TTBR0: table cache publish failed\n");
+            return 8;
+        }
+        ttbr0Built=true;
+        IOLog("DIVO GPU TTBR0: second table built root=%#llx table_pages=%lu leaf_pages=%lu\n",
+            (unsigned long long)ttbr0Root,(unsigned long)res.table_pages,(unsigned long)res.leaf_pages);
+    }
+    ArmSmmu4KIo io={this,0x40000,smmuRead32,smmuRead64,smmuWrite32,smmuWrite64,smmuBarrierFn};
+    uint64_t asid=(uint64_t)smmuAsid<<48;
+    uint64_t cur=0;
+    if(smmuRead64(this,(size_t)ctx+0x20,&cur)) {
+        IOLog("DIVO GPU TTBR0: read current failed\n");
+        return 8;
+    }
+    IOLog("DIVO GPU TTBR0: current=%#llx expect_orig=%#llx alt=%#llx ctx_off=%#llx asid=%#x\n",
+        (unsigned long long)cur,(unsigned long long)(gpuRoot|asid),
+        (unsigned long long)(ttbr0Root|asid),(unsigned long long)ctx,smmuAsid);
+    if(cur!=(gpuRoot|asid)) {
+        IOLog("DIVO GPU TTBR0: current root unexpected; refusing switch\n");
+        return 8;
+    }
+    unsigned ri=cpRingI,mi=cpMemI,si=cpScratchI;
+    uint32_t *ring=(uint32_t *)devPointer(devPool.allocations[ri].offset);
+    volatile uint32_t *mp=(volatile uint32_t *)devPointer(devPool.allocations[mi].offset);
+    volatile uint32_t *sc=(volatile uint32_t *)devPointer(devPool.allocations[si].offset);
+    uint32_t mem_iova=GGD_IOVA(devPool.allocations[mi].offset);
+    uint32_t sc_iova=GGD_IOVA(devPool.allocations[si].offset);
+    if(!ring||!mp||!sc) return 4;
+    int out=0;
+    /* 1) install the second root, sync TLB, submit a CP write. */
+    { ArmSmmu4KProgramResult pr;
+      ArmSmmu4KStatus st=ArmSmmu4KWriteContextTtbr0(&io,ctx,ttbr0Root|asid,&pr);
+      IOLog("DIVO GPU TTBR0: write alt code=%u phase=%u\n",(unsigned)st,pr.phase);
+      if(st!=ArmSmmu4KSuccess)return 8;
+      st=ArmSmmu4KSyncContextTlb(&io,ctx,smmuAsid,0,1000,&pr);
+      IOLog("DIVO GPU TTBR0: sync tlb alt code=%u\n",(unsigned)st);
+      if(st!=ArmSmmu4KSuccess)return 8;
+    }
+    { uint32_t wp=gguGxRead(0x807u);
+      if(wp>=GGU_CP_RING_BYTES/4u-10u) return 8;
+      unsigned at=gguCpMemWrite(ring,wp,sc_iova+0x100u,0x5a5a1234u);
+      if(!at)return 8;
+      unsigned wptr=gguCpFence(ring,at,mem_iova,4u);
+      if(!wptr)return 8;
+      if(!gguFlush(ring,GGU_CP_RING_BYTES))return 8;
+      gguGxWrite(0x807u,wptr);
+      bool ok=gguCpWaitFence(mp,wptr,4u);
+      if(!gguFlush((void *)sc,0x200u))return 9;
+      uint32_t got=*(volatile uint32_t *)((uint8_t *)sc+0x100);
+      IOLog("DIVO GPU TTBR0: alt cp write done=%d mp1=%u got=%#x expect=%#x rptr=%u wptr=%u\n",
+          ok?1:0,mp[1],got,0x5a5a1234u,gguGxRead(0x806u),gguGxRead(0x807u));
+      if(!ok || got!=0x5a5a1234u)out=9;
+    }
+    /* 2) restore the original root and prove the CP still works. */
+    { ArmSmmu4KProgramResult pr;
+      ArmSmmu4KStatus st=ArmSmmu4KWriteContextTtbr0(&io,ctx,gpuRoot|asid,&pr);
+      IOLog("DIVO GPU TTBR0: restore code=%u\n",(unsigned)st);
+      if(st!=ArmSmmu4KSuccess)return 8;
+      st=ArmSmmu4KSyncContextTlb(&io,ctx,smmuAsid,0,1000,&pr);
+      IOLog("DIVO GPU TTBR0: sync tlb restore code=%u\n",(unsigned)st);
+      if(st!=ArmSmmu4KSuccess)return 8;
+    }
+    { uint32_t wp=gguGxRead(0x807u);
+      if(wp>=GGU_CP_RING_BYTES/4u-10u) return 8;
+      unsigned at=gguCpMemWrite(ring,wp,sc_iova+0x104u,0xa5a54321u);
+      if(!at)return 8;
+      unsigned wptr=gguCpFence(ring,at,mem_iova,5u);
+      if(!wptr)return 8;
+      if(!gguFlush(ring,GGU_CP_RING_BYTES))return 8;
+      gguGxWrite(0x807u,wptr);
+      bool ok=gguCpWaitFence(mp,wptr,5u);
+      if(!gguFlush((void *)sc,0x200u))return 9;
+      uint32_t got=*(volatile uint32_t *)((uint8_t *)sc+0x104);
+      IOLog("DIVO GPU TTBR0: restore cp write done=%d mp1=%u got=%#x expect=%#x rptr=%u wptr=%u\n",
+          ok?1:0,mp[1],got,0xa5a54321u,gguGxRead(0x806u),gguGxRead(0x807u));
+      if(!ok || got!=0xa5a54321u)out=9;
+    }
+    if(!out) IOLog("DIVO GPU TTBR0: result=ok switch+restore verified\n");
+    return out;
+}
+
 int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
 {
     (void)a;(void)b;(void)d;

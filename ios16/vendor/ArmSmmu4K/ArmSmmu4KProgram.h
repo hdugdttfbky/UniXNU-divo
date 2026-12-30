@@ -56,6 +56,10 @@ ArmSmmu4KStatus ArmSmmu4KSynchronizeOwnedContext(const ArmSmmu4KIo *,unsigned ba
 /* TLBIASID (or, with all set, TLBIALL) and the bounded TLBSYNC of the context bank at context_offset alone: no image or fault
  * observation. For a caller that observed this owned bank's image at that offset already and keeps it owned (the live updater
  * between its whole-verification updates). */
+/* Installs ttbr0 in the context bank at context_offset (ASID in bits 63:48).
+ * The caller keeps every master using the bank quiesced and owns the table;
+ * a table with its own ASID needs no TLB operation. Barrier/write/readback. */
+ArmSmmu4KStatus ArmSmmu4KWriteContextTtbr0(const ArmSmmu4KIo *,uint64_t context_offset,uint64_t ttbr0,ArmSmmu4KProgramResult *);
 ArmSmmu4KStatus ArmSmmu4KSyncContextTlb(const ArmSmmu4KIo *,uint64_t context_offset,unsigned asid,unsigned all,
     unsigned poll_budget,ArmSmmu4KProgramResult *);
 /* As ArmSmmu4KSynchronizeOwnedContext, but with TLBIALL for the bank instead of TLBIASID: every cached translation of the bank goes,

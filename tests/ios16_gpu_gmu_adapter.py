@@ -23,16 +23,20 @@ typedef uint64_t IOByteCount;
 typedef uint32_t IOOptionBits;
 enum { kIODirectionInOut = 3, kIODirectionIn = 1,
        kIOMapInhibitCache = 0x100, kIOMapReadOnly = 0x200,
-       kIOMapWriteCombineCache = 0x500 };
+       kIOMapWriteCombineCache = 0x500, kIOMemoryMapperNone = 0x800 };
 struct IOMemoryMap { void *getVirtualAddress(); };
 struct IOBufferMemoryDescriptor {
     void *getBytesNoCopy();
+    uint64_t getPhysicalSegment(unsigned, IOByteCount *, unsigned);
 };
 struct IOMemoryDescriptor {
     static IOMemoryDescriptor *withPhysicalAddress(uint64_t, uint64_t, uint32_t);
     IOMemoryMap *map(IOOptionBits);
     IOByteCount getLength();
 };
+void *bzero(void *, size_t);
+IOBufferMemoryDescriptor *gpuAllocateHostMemory(size_t, bool = true);
+bool gpuHostRangeValid(void *, uint64_t, uint64_t, size_t);
 void IODelay(unsigned);
 void *IOMalloc(size_t);
 void IOFree(void *, size_t);
@@ -137,6 +141,21 @@ struct DivoGPU {
     uint64_t zapMetadataPA;
     IOMemoryDescriptor *zapMemory;
     IOMemoryMap *zapMap;
+    int gpuHfiTtbr0();
+    IOBufferMemoryDescriptor *ttbr0Table;
+    uint64_t ttbr0Root;
+    bool ttbr0Built;
+    ArmSmmu4KRange gpuRanges[GGD_CHUNKS+1];
+    unsigned gpuRangeCount;
+    uint64_t gpuRoot;
+    struct gg_smmu_state smmuGpuState;
+    bool smmuConfigured;
+    IOBufferMemoryDescriptor *gpuTableMemory;
+    static int smmuRead32(void *,size_t,uint32_t *);
+    static int smmuRead64(void *,size_t,uint64_t *);
+    static int smmuWrite32(void *,size_t,uint32_t);
+    static int smmuWrite64(void *,size_t,uint64_t);
+    static int smmuBarrierFn(void *);
 };
 #include "divo_gpu_gmu_impl.h"
 int main() { return 0; }
