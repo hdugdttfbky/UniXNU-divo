@@ -770,7 +770,11 @@ int DivoGPU::gpuHfiCpPrep()
         return 0;
     }
     IOLog("DIVO GPU HFI: cp prep alloc start count=%u\n",devPool.count);
-    int ring_n=ggd_alloc(&devPool,GGU_CP_RING_BYTES,4096,0x33f,0);
+    /* NativeAdrenoRing::attach() requires the ring base to be aligned to its
+     * size: hardware masks CP_RB_BASE down by RB_SIZE. A 4 KiB-aligned ring
+     * at 0x61412000 had 0x2000 as the low ring-size bits, so the CP fetched
+     * from 0x61410000 (empty) and never advanced RPTR. */
+    int ring_n=ggd_alloc(&devPool,GGU_CP_RING_BYTES,0x400000,0x33f,0);
     int mem_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
     int scratch_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
     int list_n=ggd_alloc(&devPool,0x1000,4096,0x33f,0);
