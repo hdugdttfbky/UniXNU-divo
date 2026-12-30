@@ -126,6 +126,7 @@ public:
     unsigned reservationCount=0,tablePages=0,leafPages=0,hfiIndex=0;
     bool hostPrepared=false,manualMemoryPinned=true;
     uint64_t gmuRoot=0,gpuRoot=0;
+    ArmSmmu4KRange gpuRanges[GGD_CHUNKS+1]={};unsigned gpuRangeCount=0;
     struct ggb_config gmuConfig;
     ArmSmmu4KConfig smmuGpuConfig={},smmuGmuConfig={};
     ArmSmmu4KResult smmuGpuTables={},smmuGmuTables={};

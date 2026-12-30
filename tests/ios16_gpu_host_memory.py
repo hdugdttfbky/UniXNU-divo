@@ -110,6 +110,7 @@ public:
     IOBufferMemoryDescriptor *memstoreMemory=nullptr;
     uint32_t memstoreFlags=0;bool memstoreMapped=false;
     uint64_t gmuRoot=0,gpuRoot=0;
+    ArmSmmu4KRange gpuRanges[GGD_CHUNKS+1]={};unsigned gpuRangeCount=0;
     ArmSmmu4KConfig smmuGpuConfig={},smmuGmuConfig={};
     ArmSmmu4KResult smmuGpuTables={},smmuGmuTables={};
     struct ggd_pool devPool={};bool manualMemoryPinned=true;

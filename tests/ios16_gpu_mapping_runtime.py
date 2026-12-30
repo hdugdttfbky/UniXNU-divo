@@ -94,6 +94,7 @@ public:
     IOBufferMemoryDescriptor *allocations[GG_FW_MAX_BLOCKS]={},*tableMemory=nullptr;
     IOBufferMemoryDescriptor *devMemory[GGD_CHUNKS]={},*gpuTableMemory=nullptr;
     unsigned reservationCount=0,tablePages=0,leafPages=0,hfiIndex=0;
+    ArmSmmu4KRange gpuRanges[GGD_CHUNKS+1]={};unsigned gpuRangeCount=0;
     bool hostPrepared=false,manualMemoryPinned=true;
     uint64_t gmuRoot=0,gpuRoot=0;
     struct ggb_config gmuConfig;
