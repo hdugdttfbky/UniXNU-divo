@@ -34,7 +34,6 @@ struct IOMemoryDescriptor {
     IOMemoryMap *map(IOOptionBits);
     IOByteCount getLength();
 };
-void *bzero(void *, size_t);
 IOBufferMemoryDescriptor *gpuAllocateHostMemory(size_t, bool = true);
 bool gpuHostRangeValid(void *, uint64_t, uint64_t, size_t);
 void IODelay(unsigned);

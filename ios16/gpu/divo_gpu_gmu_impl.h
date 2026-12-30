@@ -1107,7 +1107,7 @@ int DivoGPU::gpuHfiTtbr0()
             IOLog("DIVO GPU TTBR0: table allocation failed\n");
             return 4;
         }
-        bzero(hcpu,128*4096);
+        memset(hcpu,0,128*4096);
         ArmSmmu4KConfig cfg={32,36,ttbr0Root,65536}; ArmSmmu4KResult res;
         ArmSmmu4KStatus st=ArmSmmu4KBuild(&cfg,gpuRanges,gpuRangeCount,(uint64_t *)hcpu,128,&res);
         if(st!=ArmSmmu4KSuccess) {
