@@ -966,6 +966,116 @@ int DivoGPU::gpuHfiCp()
     }
 }
 
+/* ZAP/PAS authentication, following TB520FU stageZap() after the CP is alive.
+ * Unlike platformZap() this path does not require platformIdle(): once the
+ * GMU has booted, GMU_RESET (0x3d7e000) is released to 0 and the SMMU bank is
+ * in use, so the old idle gate can never turn true again. The SCM transport
+ * itself is already proven (gpu.clk issued 0x42002801). */
+int DivoGPU::gpuHfiZap()
+{
+    if(zapAuthenticated)return 0;
+    if(!platformPrepared || platformPoisoned || scmState.quarantined) {
+        IOLog("DIVO GPU ZAP: rejected reason=platform-not-ready prepared=%u poisoned=%u quarantined=%u\n",
+            platformPrepared,platformPoisoned,scmState.quarantined);
+        return 1;
+    }
+    if(!firmwareMap || !firmwareMemory || !zapMetadata) {
+        IOLog("DIVO GPU ZAP: rejected reason=missing-firmware metadata=%u\n",zapMetadata?1u:0u);
+        return 4;
+    }
+    struct gg_pack pack;struct ggs_zap_plan plan;
+    if(!gg_pack_open((const void *)firmwareMap->getVirtualAddress(),firmwareMemory->getLength(),&pack) ||
+       !ggs_zap_plan(pack.asset[GG_ASSET_ZAP].data,pack.asset[GG_ASSET_ZAP].size,&plan)) {
+        IOLog("DIVO GPU ZAP: rejected reason=bad-zap-image size=%lu\n",
+            (unsigned long)pack.asset[GG_ASSET_ZAP].size);
+        return 4;
+    }
+    IOLog("DIVO GPU ZAP: plan image=%lu header=%u hash_off=%u hash=%u load_off=%u load=%u mem=%u meta_pa=%#llx\n",
+        (unsigned long)pack.asset[GG_ASSET_ZAP].size,plan.metadata_header,plan.hash_offset,
+        plan.hash_bytes,plan.load_offset,plan.load_bytes,plan.memory_bytes,
+        (unsigned long long)zapMetadataPA);
+    uint8_t *metadata=(uint8_t *)zapMetadata->getBytesNoCopy();
+    memcpy(metadata,pack.asset[GG_ASSET_ZAP].data,plan.metadata_header);
+    memcpy(metadata+plan.metadata_header,pack.asset[GG_ASSET_ZAP].data+plan.hash_offset,plan.hash_bytes);
+    if(!divo_gpu_cache_publish(metadata,16384)) {
+        IOLog("DIVO GPU ZAP: metadata cache publish failed\n");
+        return 8;
+    }
+    gpuHfiBarrier(NULL);
+    /* 1) PAS_INIT_IMAGE(13, metadata_pa) */
+    uint64_t args[10]={13u,zapMetadataPA};
+    int code=platformCall(0x42000201u,0x82u,args,true);
+    IOLog("DIVO GPU ZAP: pas_init code=%d\n",code);
+    if(code)return code;
+    /* 2) PAS_MEM_SETUP(13, carveout, rounded bytes) */
+    args[1]=0x9b09a000u;args[2]=(uint64_t)((plan.memory_bytes+4095u)&~4095u);
+    code=platformCall(0x42000202u,3u,args,true);
+    IOLog("DIVO GPU ZAP: pas_mem code=%d addr=%#llx bytes=%llu\n",code,
+        (unsigned long long)args[1],(unsigned long long)args[2]);
+    if(code)return code;
+    /* 3) relocatable load into the fixed DT carveout */
+    if(!zapMemory || !zapMap) {
+        zapMemory=IOMemoryDescriptor::withPhysicalAddress(0x9b09a000ull,8192,kIODirectionInOut);
+        zapMap=zapMemory?zapMemory->map(kIOMapWriteCombineCache):NULL;
+    }
+    if(!zapMap) {
+        IOLog("DIVO GPU ZAP: carveout map failed\n");
+        return 8;
+    }
+    {
+        const uint8_t *src=pack.asset[GG_ASSET_ZAP].data+plan.load_offset;
+        volatile uint8_t *dst=(volatile uint8_t *)zapMap->getVirtualAddress();
+        unsigned i;
+        for(i=0;i<plan.load_bytes;i++)dst[i]=src[i];
+        for(;i<plan.memory_bytes;i++)dst[i]=0;
+        __asm__ volatile("dsb sy" ::: "memory");
+        IOLog("DIVO GPU ZAP: carveout loaded bytes=%u zero_fill=%u\n",plan.load_bytes,
+            plan.memory_bytes-plan.load_bytes);
+    }
+    /* 4) PAS_AUTH_AND_RESET(13) */
+    args[1]=0;args[2]=0;
+    code=platformCall(0x42000205u,1u,args,true);
+    IOLog("DIVO GPU ZAP: pas_auth code=%d\n",code);
+    if(code)return code;
+    /* 5) CP_SET_SECURE_MODE(0x66) + fence, then check RBBM_SECVID_TRUST_CNTL=0 */
+    if(!cpPrepDone) {
+        IOLog("DIVO GPU ZAP: cp prep not done; skipping secure-mode exit\n");
+        return 8;
+    }
+    {
+        unsigned ri=cpRingI,mi=cpMemI;
+        if(ri>=devPool.count || mi>=devPool.count)return 8;
+        uint32_t *ring=(uint32_t *)devPointer(devPool.allocations[ri].offset);
+        volatile uint32_t *mp=(volatile uint32_t *)devPointer(devPool.allocations[mi].offset);
+        uint32_t mem_iova=GGD_IOVA(devPool.allocations[mi].offset);
+        if(!ring || !mp)return 8;
+        uint32_t wp=gguGxRead(0x807u);
+        if(wp>=GGU_CP_RING_BYTES/4u-10u) {
+            IOLog("DIVO GPU ZAP: ring full wp=%u\n",wp);
+            return 8;
+        }
+        unsigned at=wp;
+        ring[at++]=gguPm4(0x66u,1u);
+        ring[at++]=0u;
+        unsigned wptr=gguCpFence(ring,at,mem_iova,3u);
+        if(!wptr)return 8;
+        if(!gguFlush(ring,GGU_CP_RING_BYTES))return 8;
+        gguGxWrite(0x807u,wptr);
+        bool ok=gguCpWaitFence(mp,wptr,3u);
+        IOLog("DIVO GPU HFI: zap cp secure-mode exit done=%d mp1=%u rptr=%u wptr=%u hw_fault=%#x\n",
+            ok?1:0,mp[1],gguGxRead(0x806u),gguGxRead(0x807u),gguGxRead(0x821u));
+        if(!ok)return 9;
+    }
+    {
+        uint32_t trust=gguGxRead(0x0f400u); /* RBBM_SECVID_TRUST_CNTL */
+        IOLog("DIVO GPU ZAP: secvid_trust=%#x expect=0\n",trust);
+        if(trust)return 10;
+    }
+    zapAuthenticated=true;
+    IOLog("DIVO GPU ZAP: pas=13 authenticated=1 carveout=0x9b09a000 bytes=%u\n",plan.memory_bytes);
+    return 0;
+}
+
 int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
 {
     (void)a;(void)b;(void)d;

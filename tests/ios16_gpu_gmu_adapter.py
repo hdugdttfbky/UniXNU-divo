@@ -22,7 +22,8 @@ STUB = r'''
 typedef uint64_t IOByteCount;
 typedef uint32_t IOOptionBits;
 enum { kIODirectionInOut = 3, kIODirectionIn = 1,
-       kIOMapInhibitCache = 0x100, kIOMapReadOnly = 0x200 };
+       kIOMapInhibitCache = 0x100, kIOMapReadOnly = 0x200,
+       kIOMapWriteCombineCache = 0x500 };
 struct IOMemoryMap { void *getVirtualAddress(); };
 struct IOBufferMemoryDescriptor {
     void *getBytesNoCopy();
@@ -36,7 +37,9 @@ void IODelay(unsigned);
 void *IOMalloc(size_t);
 void IOFree(void *, size_t);
 void IOLog(const char *, ...);
+void gpuHfiBarrier(void *);
 extern "C" uint64_t kvtophys(uintptr_t va);
+extern "C" int divo_gpu_cache_publish(const void *, size_t);
 #include "divo_gpu_platform.h"
 #include "divo_gpu_dev.h"
 #include "divo_gpu_pack.h"
@@ -128,6 +131,12 @@ struct DivoGPU {
     bool platformPrepared;
     bool platformPrepare();
     int platformCall(uint32_t, uint32_t, const uint64_t *, bool);
+    int gpuHfiZap();
+    bool zapAuthenticated;
+    IOBufferMemoryDescriptor *zapMetadata;
+    uint64_t zapMetadataPA;
+    IOMemoryDescriptor *zapMemory;
+    IOMemoryMap *zapMap;
 };
 #include "divo_gpu_gmu_impl.h"
 int main() { return 0; }
