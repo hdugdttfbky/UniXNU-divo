@@ -124,6 +124,7 @@ public:
     bool manualMemoryPinned=false,platformPoisoned=false,fenceMapped=false;
     void *gunyahWorker=nullptr;
     uint32_t platformRead(uint64_t){return 0xffffffffu;}
+    uint32_t gpuccRead(uint32_t){return 0xffffffffu;} /* no live GPUCC window */
     int gmuReadWord(void *,uint32_t,uint32_t *){return 1;} /* no live GMU window */
     int gmuWriteWord(void *,uint32_t,uint32_t){return 1;}
     int auditFenceMappings(){platformPoisoned=true;return 8;}
