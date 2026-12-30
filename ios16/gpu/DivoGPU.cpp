@@ -313,6 +313,7 @@ class DivoGPU : public IOService {
     int gpuHfiGxEnd();
     int gpuHfiZap();
     int gpuHfiTtbr0();
+    int gpuHfiCoh();
     /* Persisted CP preparation state: the alloc/map/SQE step runs before GX
      * power-on (see gpuHfiCpPrep), because every syncDevMappings() after GX
      * is active intermittently wedges the device. */
@@ -1210,6 +1211,12 @@ void DivoGPU::hfiCommand(unsigned requests)
             smmuActive,devMappingsManaged,cpPrepDone?1u:0u);
         int tr=gpuHfiTtbr0();
         IOLog("DIVO GPU HFI: ttbr0 code=%d\n",tr);
+    }
+    if(requests&GGT_HFI_COH) {
+        IOLog("DIVO GPU HFI: coh start managed=%u cp=%u\n",
+            devMappingsManaged,cpPrepDone?1u:0u);
+        int cr=gpuHfiCoh();
+        IOLog("DIVO GPU HFI: coh code=%d\n",cr);
     }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;

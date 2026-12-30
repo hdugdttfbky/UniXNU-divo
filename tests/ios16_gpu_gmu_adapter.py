@@ -141,6 +141,7 @@ struct DivoGPU {
     IOMemoryDescriptor *zapMemory;
     IOMemoryMap *zapMap;
     int gpuHfiTtbr0();
+    int gpuHfiCoh();
     IOBufferMemoryDescriptor *ttbr0Table;
     uint64_t ttbr0Root;
     bool ttbr0Built;

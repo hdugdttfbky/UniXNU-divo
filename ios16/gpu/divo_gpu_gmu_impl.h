@@ -1196,6 +1196,63 @@ int DivoGPU::gpuHfiTtbr0()
     return out;
 }
 
+/* CP memory-copy coherency probe, the hardware core of TB520FU's
+ * qualifyCoherence(vm): PM4 type7 opcode 0x75 copies N dwords src->dst in the
+ * CP's own address space. Two 4 KiB dev-pool pages: fill src with a salt,
+ * clear dst, submit copy(1024 words), wait a fence, then compare dst to src.
+ * Runs entirely inside the already-mapped dev pool (no extra mappings). */
+int DivoGPU::gpuHfiCoh()
+{
+    if(!manualMemoryPinned || !cpPrepDone || !devMappingsManaged) {
+        IOLog("DIVO GPU COH: rejected reason=not-ready pin=%u cp=%u managed=%u\n",
+            manualMemoryPinned?1u:0u,cpPrepDone?1u:0u,devMappingsManaged?1u:0u);
+        return 1;
+    }
+    int src_n=ggd_alloc(&devPool,0x1000u,4096u,0x33fu,0u);
+    int dst_n=ggd_alloc(&devPool,0x1000u,4096u,0x33fu,0u);
+    if(src_n<0 || dst_n<0) {
+        IOLog("DIVO GPU COH: alloc failed src=%d dst=%d count=%u\n",src_n,dst_n,devPool.count);
+        return 3;
+    }
+    unsigned si=(unsigned)src_n,di=(unsigned)dst_n;
+    uint32_t src_off=devPool.allocations[si].offset,dst_off=devPool.allocations[di].offset;
+    uint32_t src_iova=GGD_IOVA(src_off),dst_iova=GGD_IOVA(dst_off);
+    uint32_t *src=(uint32_t *)devPointer(src_off),*dst=(uint32_t *)devPointer(dst_off);
+    uint32_t *ring=(uint32_t *)devPointer(devPool.allocations[cpRingI].offset);
+    volatile uint32_t *mp=(volatile uint32_t *)devPointer(devPool.allocations[cpMemI].offset);
+    uint32_t mem_iova=GGD_IOVA(devPool.allocations[cpMemI].offset);
+    if(!src||!dst||!ring||!mp) return 4;
+    { const uint32_t salt=0x12500000u;
+      for(unsigned j=0;j<1024u;j++){src[j]=salt+j;dst[j]=0xdeadbeefu;}
+      if(!gguFlush(src,4096u) || !gguFlush(dst,4096u)) return 6;
+    }
+    { uint32_t wp=gguGxRead(0x807u);
+      if(wp>=GGU_CP_RING_BYTES/4u-16u) { IOLog("DIVO GPU COH: ring full wp=%u\n",wp); return 8; }
+      unsigned at=wp;
+      ring[at++]=gguPm4(0x75u,5u);
+      ring[at++]=1024u;
+      ring[at++]=src_iova;ring[at++]=0u;
+      ring[at++]=dst_iova;ring[at++]=0u;
+      unsigned wptr=gguCpFence(ring,at,mem_iova,6u);
+      if(!wptr)return 8;
+      if(!gguFlush(ring,GGU_CP_RING_BYTES))return 6;
+      gguGxWrite(0x807u,wptr);
+      bool ok=gguCpWaitFence(mp,wptr,6u);
+      IOLog("DIVO GPU COH: cp copy done=%d mp1=%u rptr=%u wptr=%u hw_fault=%#x int_status=%#x\n",
+          ok?1:0,mp[1],gguGxRead(0x806u),gguGxRead(0x807u),gguGxRead(0x821u),gguGxRead(0x823u));
+      if(!ok)return 9;
+    }
+    if(!gguFlush((void *)dst,4096u)) return 6;
+    { const uint32_t salt=0x12500000u; unsigned good=0;
+      for(unsigned j=0;j<1024u;j++)if(dst[j]==salt+j)good++;
+      IOLog("DIVO GPU COH: copied=%u/1024 src=%#x dst=%#x expect=%#x\n",
+          good,src_iova,dst_iova,salt);
+      if(good!=1024u) return 10;
+    }
+    IOLog("DIVO GPU COH: result=ok PM4 cache-copy verified\n");
+    return 0;
+}
+
 int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
 {
     (void)a;(void)b;(void)d;
