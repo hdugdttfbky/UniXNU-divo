@@ -615,6 +615,7 @@ bool DivoGPU::gguGxPoll(uint32_t reg, uint32_t mask, uint32_t expected,
 }
 struct ggu_gx_pair { uint32_t reg, value; };
 static const struct ggu_gx_pair gguGxPairs[] = {
+    {0x00038,0u},{0x00016,0u},{0x03c45,0u},
     {0x3c03,0x71620u},{0x3c04,0x71620u},{0x3c05,0x71620u},{0x3c06,0x71620u},
     {0x00011,0x2120212u},{0x00e3a,0x10240e0u},{0x0050b,0xffffffffu},
     {0x00e09,0xfffff000u},{0x00e0a,0x1ffffu},
@@ -866,6 +867,13 @@ int DivoGPU::gpuHfiCp()
         gguGxWrite(gguGxPairs[i].reg,gguGxPairs[i].value);
     { uint32_t v=gguGxRead(0x8e28u); gguGxWrite(0x8e28u,v|(1u<<19)); }
     { uint32_t v=gguGxRead(0x3c00u); gguGxWrite(0x3c00u,(v&~(7u<<29))|(1u<<29)); }
+    /* TB520FU initializeCp(): aperture pipe walk before CP_PROTECT. The CP
+     * cannot fetch the ring if CP_APERTURE_CNTL_HOST is left at reset. */
+    for(unsigned pipe=1u;pipe<=2u;++pipe) {
+        gguGxWrite(0x00a00u,pipe<<12);
+        gguGxWrite(0x08602u,3u<<5);
+    }
+    gguGxWrite(0x00a00u,0u);
     for(unsigned i=0;i<48u;i++) {
         const uint32_t *pr=gguGxProtected[i];
         gguGxWrite(0x850u+i,pr[0]|((pr[1]-pr[0])<<18)|(pr[2]<<31));
@@ -901,6 +909,7 @@ int DivoGPU::gpuHfiCp()
     IOLog("DIVO GPU HFI: cp step5 regs start\n");
     /* --- 5. SQE instruction base and CP ring register block ---------------- */
     gguGxWrite(0x830u,0x61000000u); gguGxWrite(0x831u,0u);
+    gguGxWrite(0x885u,0u);   /* CP_SCRATCH(2), as NativeAdrenoRing::program() */
     { const uint32_t regs[7][2]={{0x800u,ring_iova},{0x801u,0},{0x802u,0x20cu},
         {0x804u,mem_iova},{0x805u,0},{0xa98u,mem_iova+8u},{0xa99u,0}};
       for(unsigned i=0;i<7;i++) {
@@ -919,7 +928,7 @@ int DivoGPU::gpuHfiCp()
     for(unsigned zi=0;zi<GGU_CP_RING_BYTES/4u;zi++)ring[zi]=0;
     {
       const uint32_t init[]={gguPm4(0x17,1),1u<<27,gguPm4(0x48,7),
-          0x94bu,3u,0x20000000u,2u,list_iova,0u,1u<<31};
+          0x14bu,3u,0x20000000u,2u,list_iova,0u,1u<<31};
       for(unsigned i=0;i<sizeof(init)/sizeof(init[0]);i++)ring[i]=init[i];
       unsigned wptr=gguCpFence(ring,sizeof(init)/sizeof(init[0]),mem_iova,1u);
       if(!gguFlush(ring,GGU_CP_RING_BYTES))return 6;
