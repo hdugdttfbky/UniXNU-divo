@@ -1144,20 +1144,37 @@ void DivoGPU::hfiCommand(unsigned requests)
             }
             IOLog("DIVO GPU HFI: gx vote id=30 code=%d ack=%d status=%#x\n",e,ack,status);
             int ok=0;
-            if(!e && ack && !status) {
-                uint32_t v=0;
+            /* TB520FU stageGxPowerUp() gates:
+             * 1. OOB ACK must be clear before we raise GPU_SET (0x1f994 bit30).
+             * 2. GX is powered only when both OOB ACK (0x1f992 bit31) and
+             *    GPUCC GX_CFG_GDSC (0x9060 bit16) are set AND AHB fence ctrl
+             *    (0x23b10) is 0. Publishing GX registers before the fence
+             *    clears is what wedges the GMU window on RAM boot. */
+            uint32_t preIntr=0;
+            if(!gmuReadWord(this,0x1f992,&preIntr) && !(preIntr&(1u<<31))) {
                 gmuWriteWord(this,0x1f994,1u<<30);gpuHfiBarrier(NULL);
-                IOLog("DIVO GPU HFI: gx oob request sent\n");
-                for(unsigned i=0;i<2000;i++){gmuReadWord(this,0x1f992,&v);if(v&(1u<<31)){ok=1;break;}IODelay(10);}
-                IOLog("DIVO GPU HFI: gx oob poll ok=%d raw=%#x\n",ok,v);
-                uint32_t ack1=0;gmuReadWord(this,0x1f992,&ack1);
+                IOLog("DIVO GPU HFI: gx oob request sent pre_intr=%#x\n",preIntr);
+                for(unsigned i=0;i<2000;i++) {
+                    uint32_t intr=0,gx=0,fence=0xffffffffu;
+                    if(gmuReadWord(this,0x1f992,&intr))break;
+                    gx=gpuccRead(0x9060u);
+                    if((intr&(1u<<31)) && (gx&(1u<<16))) {
+                        if(gmuReadWord(this,0x23b10,&fence))break;
+                        if(!fence) {ok=1;break;}
+                    }
+                    IODelay(10);
+                }
+                uint32_t ack1=0,gx1=0,fence1=0xffffffffu;
+                gmuReadWord(this,0x1f992,&ack1);
+                gx1=gpuccRead(0x9060u);
+                gmuReadWord(this,0x23b10,&fence1);
                 gmuWriteWord(this,0x1f991,1u<<31);gpuHfiBarrier(NULL);
                 uint32_t gfx=0xffffffffu,ack2=0;
                 gmuReadWord(this,0x1f8d0,&gfx);gmuReadWord(this,0x1f992,&ack2);
                 uint32_t rbbm=platformRead(0x3d00840),rbbm3=platformRead(0x3d0084c);
-                IOLog("DIVO GPU HFI: gx oob ack=%d raw=%#x gfx_clk=%#x rbbm_status=%#x rbbm_status3=%#x after=%#x\n",
-                    ok,ack1,gfx,rbbm,rbbm3,ack2);
-            }
+                IOLog("DIVO GPU HFI: gx oob ack=%d raw=%#x gx_gdsc=%#x fence=%#x gfx_clk=%#x rbbm_status=%#x rbbm_status3=%#x after=%#x\n",
+                    ok,ack1,gx1,fence1,gfx,rbbm,rbbm3,ack2);
+            } else IOLog("DIVO GPU HFI: gx oob skipped pre_intr=%#x\n",preIntr);
             /* Run the CP register/ring sequence only through the separate
              * gpu.hfi.cp command. Holding GX powered across a long register
              * sequence in the same command has repeatedly wedged the GMU
