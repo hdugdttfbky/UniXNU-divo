@@ -556,7 +556,7 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     out = sizeof(map_rep);
     rc = divoKmdMethodBoMap(self, &map_req, sizeof(map_req), &map_rep, &out);
     if (rc) { IOLog("DIVO GPU KMD SELFTEST: map failed code=%d\n", rc); return 4; }
-    uint32_t *cpu = (uint32_t *)bo->md->getBytesNoCopy();
+    uint32_t *cpu = (uint32_t *)(bo->alloc_md ? bo->alloc_md->getBytesNoCopy() : NULL);
     if (!cpu) return 5;
     const uint32_t magic = 0x4b4d4455u; /* 'UDMK' */
     const uint32_t words = 8u;
