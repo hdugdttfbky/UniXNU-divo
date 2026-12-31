@@ -109,6 +109,7 @@ public:
     IOLock lock;IOLock *runtimeLock=&lock;
     bool workerRunning=false,stopping=false,terminalOwner=false;
     unsigned mode=1,firmwarePowerState=0,observations=0;
+    IOService *gpuProvider=nullptr;
     struct {unsigned stage=0,valid_fields=0;} powerObservation;
     std::atomic<unsigned> references{1},releaseCalls{0},resourceAttempts{0},resourcesFreed{0};
     void retain(){assert(!gunyahOwner && !gunyahPinned);++references;}
@@ -179,6 +180,7 @@ static DivoGPU *published(struct ggown_state *owner) {
     assert(s && s->gunyahOwner==owner && s->gunyahPinned && s->references>=2);
     return s;
 }
+extern "C" IOService *divo_gpu_publish_accelerator(IOService *,bool){return nullptr;}
 extern "C" int ggown_init(struct ggown_state *owner,const struct ggr_report *report,const struct ggown_policy *policy) {
     ++inits;assert(ggr_report_valid(report));
     for(unsigned i=0;i<sizeof(*owner);i++)assert(!((unsigned char *)owner)[i]);
