@@ -111,6 +111,7 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-rec
     tests/ios16_gpu_gmu_boot.c -o "$tmp/gmu-boot"
 "$tmp/gmu-boot"
 python3 tests/ios16_gpu_gmu_adapter.py
+python3 tests/ios16_gpu_kmd_abi.py
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
     tests/ios16_gpu_platform.c -o "$tmp/platform"
 if [ "$#" = 1 ]; then

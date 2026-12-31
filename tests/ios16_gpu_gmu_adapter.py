@@ -44,8 +44,7 @@ void gpuHfiBarrier(void *);
 extern "C" uint64_t kvtophys(uintptr_t va);
 extern "C" int divo_gpu_cache_publish(const void *, size_t);
 struct IOService {};
-extern "C" void divo_gpu_publish_counts(uint32_t *, uint32_t *, uint32_t *);
-extern "C" IOService *divo_gpu_publish_accelerator(IOService *, bool);
+#include "divo_gpu_publish.h"
 #include "divo_gpu_platform.h"
 #include "divo_gpu_dev.h"
 #include "divo_gpu_pack.h"

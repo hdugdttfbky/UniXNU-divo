@@ -1541,6 +1541,7 @@ int DivoGPU::gpuHfiPublish()
         IOLog("DIVO GPU PUBLISH: accelerator allocate/attach failed\n");
         return 2;
     }
+    divo_gpu_kmd_register(divo_gpu_kmd_backend_ops(), this);
     uint32_t opens=0,refusals=0,last_type=0;
     divo_gpu_publish_counts(&opens,&refusals,&last_type);
     IOLog("DIVO GPU PUBLISH: result=ok IOAcceleratorES registered opens=%u refusals=%u last_type=%#x\n",

@@ -5,16 +5,15 @@
  * MetalPluginName / MetalPluginClassName and loads
  * /System/Library/Extensions/<MetalPluginName>.bundle.
  *
- * This class carries no operational overrides beyond IOService (matching the
- * audited iOS 17 / iPadOS 27 IOAcceleratorES 136-byte base ABI); it only
- * adds a user client entry point that counts opens with type 0x4147 ('AG')
- * and rejects everything else cleanly. Publishing is gated on the complete
- * verified GPU hardware chain and the explicit gpu.hfi.publish command.
+ * The user client implements the byte-exact NativeAdreno KMD ABI v2
+ * (open type 0x4147, selectors 1..18) and forwards every method to the
+ * hardware-backed DivoGPU ops registered by divo_gpu_kmd_register().
  */
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOReturn.h>
+#include <IOKit/IOMemoryDescriptor.h>
 #include "divo_gpu_publish.h"
 
 class DivoAcceleratorES : public IOService {
@@ -27,14 +26,104 @@ public:
 OSDefineMetaClassAndStructors(DivoAcceleratorES, IOService)
 
 /* IOUserClient declares private/abstract structors; instantiate a minimal
- * concrete subclass for the counting-only open shell. */
+ * concrete subclass implementing the KMD ABI v2 external method surface. */
 class DivoAcceleratorClient : public IOUserClient {
     OSDeclareDefaultStructors(DivoAcceleratorClient)
+public:
+    bool initWithTask(task_t owningTask, void *securityID, UInt32 type,
+        OSDictionary *properties) APPLE_KEXT_OVERRIDE;
+    IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options,
+        IOMemoryDescriptor **memory) APPLE_KEXT_OVERRIDE;
+    IOReturn externalMethod(UInt32 selector, IOExternalMethodArguments *args,
+        IOExternalMethodDispatch *dispatch = NULL,
+        OSObject *target = NULL, void *reference = NULL) APPLE_KEXT_OVERRIDE;
+    void free() APPLE_KEXT_OVERRIDE;
+private:
+    task_t fOwningTask;
 };
+
 OSDefineMetaClassAndStructors(DivoAcceleratorClient, IOUserClient)
 
 static volatile uint32_t divoAccelOpens, divoAccelRefusals;
 static volatile uint32_t divoAccelLastType;
+static const struct divo_gpu_kmd_ops *divoKmdOps = NULL;
+static void *divoKmdCookie = NULL;
+
+/* Exact wire sizes of the 18 NativeAdreno KMD ABI v2 selectors. */
+static const uint32_t divoKmdInSize[DIVO_KMD_SELECTOR_COUNT] = {
+    0, 0, sizeof(struct divo_kmd_bo_alloc), sizeof(struct divo_kmd_bo_map),
+    sizeof(struct divo_kmd_bo_free), sizeof(struct divo_kmd_submit),
+    sizeof(struct divo_kmd_wait_fence), 0, 0,
+    sizeof(struct divo_kmd_metadata), sizeof(struct divo_kmd_metadata),
+    sizeof(struct divo_kmd_queue), sizeof(struct divo_kmd_queue),
+    sizeof(struct divo_kmd_bo_cpu_map), sizeof(struct divo_kmd_bo_cpu_unmap),
+    0, sizeof(struct divo_kmd_bo_import), sizeof(struct divo_kmd_priority),
+    sizeof(struct divo_kmd_note)
+};
+static const uint32_t divoKmdOutSize[DIVO_KMD_SELECTOR_COUNT] = {
+    0, sizeof(struct divo_kmd_params), sizeof(struct divo_kmd_bo_alloc_reply),
+    sizeof(struct divo_kmd_bo_map_reply), 0, sizeof(struct divo_kmd_submit_reply),
+    0, sizeof(struct divo_kmd_timestamp), sizeof(struct divo_kmd_status),
+    0, sizeof(struct divo_kmd_metadata), sizeof(struct divo_kmd_queue_reply),
+    0, sizeof(struct divo_kmd_bo_cpu_map_reply), 0,
+    sizeof(struct divo_kmd_device_info), sizeof(struct divo_kmd_bo_alloc_reply),
+    0, 0
+};
+
+bool DivoAcceleratorClient::initWithTask(task_t owningTask, void *securityID,
+    UInt32 type, OSDictionary *properties)
+{
+    fOwningTask = NULL;
+    if (!IOUserClient::initWithTask(owningTask, securityID, type, properties))
+        return false;
+    fOwningTask = owningTask;
+    return true;
+}
+
+void DivoAcceleratorClient::free()
+{
+    fOwningTask = NULL;
+    IOUserClient::free();
+}
+
+IOReturn DivoAcceleratorClient::clientMemoryForType(UInt32 type,
+    IOOptionBits *options, IOMemoryDescriptor **memory)
+{
+    if (!memory || !divoKmdOps || !divoKmdOps->cpu_memory)
+        return kIOReturnUnsupported;
+    *memory = (IOMemoryDescriptor *)divoKmdOps->cpu_memory(divoKmdCookie, type);
+    if (!*memory)
+        return kIOReturnNoMemory;
+    if (options)
+        *options = 0; /* Caller cache options (copyback) take precedence. */
+    return kIOReturnSuccess;
+}
+
+IOReturn DivoAcceleratorClient::externalMethod(UInt32 selector,
+    IOExternalMethodArguments *args, IOExternalMethodDispatch *dispatch,
+    OSObject *target, void *reference)
+{
+    (void)dispatch; (void)target; (void)reference;
+    if (!args || selector == 0 || selector >= DIVO_KMD_SELECTOR_COUNT ||
+        !divoKmdOps || !divoKmdOps->method[selector])
+        return kIOReturnUnsupported;
+    if (args->structureInputSize != divoKmdInSize[selector] ||
+        args->structureOutputSize != divoKmdOutSize[selector])
+        return kIOReturnBadArgument;
+    if (divoKmdInSize[selector] && !args->structureInput)
+        return kIOReturnBadArgument;
+    if (divoKmdOutSize[selector] && !args->structureOutput)
+        return kIOReturnBadArgument;
+    uint32_t outSize = divoKmdOutSize[selector];
+    int rc = divoKmdOps->method[selector](divoKmdCookie,
+        args->structureInput, args->structureInputSize,
+        args->structureOutput, &outSize);
+    if (rc) {
+        IOLog("DIVO GPU KMD: sel=%u failed code=%d\n", selector, rc);
+        return rc < 0 ? (IOReturn)rc : kIOReturnIOError;
+    }
+    return kIOReturnSuccess;
+}
 
 IOReturn DivoAcceleratorES::newUserClient(task_t owningTask, void *securityID,
     UInt32 type, OSDictionary *properties, IOUserClient **handler)
@@ -46,13 +135,10 @@ IOReturn DivoAcceleratorES::newUserClient(task_t owningTask, void *securityID,
         /* Progress marker from NativeAdrenoUserTest.h, never a connection. */
         return kIOReturnUnsupported;
     }
-    if (type != 0x4147u) {
+    if (type != DIVO_KMD_OPEN_TYPE) {
         divoAccelRefusals = divoAccelRefusals + 1;
         return kIOReturnUnsupported;
     }
-    /* No user client binary protocol is published yet: accept the open only
-     * through a minimal IOUserClient shell so Metal discovery can reach
-     * initWithAcceleratorPort: and report its status in the boot log. */
     DivoAcceleratorClient *client = new DivoAcceleratorClient;
     if (!client || !client->initWithTask(owningTask, securityID, type, properties)) {
         if (client) client->release();
@@ -77,10 +163,17 @@ extern "C" void divo_gpu_publish_counts(uint32_t *opens, uint32_t *refusals, uin
     if (last_type) *last_type = divoAccelLastType;
 }
 
+extern "C" void divo_gpu_kmd_register(const struct divo_gpu_kmd_ops *ops, void *cookie)
+{
+    divoKmdOps = ops;
+    divoKmdCookie = cookie;
+}
+
 extern "C" IOService *divo_gpu_publish_accelerator(IOService *provider, bool attach)
 {
     static DivoAcceleratorES *accel = NULL;
     if (!attach) {
+        divo_gpu_kmd_register(NULL, NULL);
         if (accel) {
             accel->detach(provider);
             accel->release();
