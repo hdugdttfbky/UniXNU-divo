@@ -223,7 +223,7 @@ public:
     int gpuHfiIrq(){return 1;} /* CP fence IRQ route absent */
     int gpuHfiClientVm(){return 1;} /* per-client VM table absent */
     bool ttbr0Built=false;
-    IOBufferMemoryDescriptor *ttbr0Table=nullptr;
+    void *ttbr0Table=nullptr;
     uint64_t ttbr0Root=0;
     bool zapAuthenticated=false;
     bool cpPrepDone=false;
