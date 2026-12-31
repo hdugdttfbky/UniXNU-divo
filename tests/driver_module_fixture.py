@@ -37,7 +37,7 @@ def apply_modules(folder, selected):
     registry = emit_optional_modules(folder, ROOT, selected)
     for patch in sorted(folder.glob('*.patch')):
         # IRQ/pmap kernel hooks are verified against the pinned full upstream tree.
-        if patch.name.startswith(('0085-', '0086-')):
+        if patch.name.startswith(('0085-', '0086-', '0094-')):
             continue
         for flags in (['--check'], []):
             subprocess.run(['git', 'apply', *flags, str(patch)], cwd=folder,
