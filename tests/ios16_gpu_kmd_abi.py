@@ -60,7 +60,7 @@ def main():
                         "-fsyntax-only", "-I", str(INCLUDE), str(source)], check=True)
 
     pub = (INCLUDE / "divo_gpu_publish.cpp").read_text(encoding="utf-8")
-    impl = (INCLUDE / "DivoGPUKmd.inc").read_text(encoding="utf-8")
+    impl = (INCLUDE / "divo_gpu_kmd_impl.inc").read_text(encoding="utf-8")
     gmu = (INCLUDE / "divo_gpu_gmu_impl.h").read_text(encoding="utf-8")
     dev = (INCLUDE / "divo_gpu_dev.h").read_text(encoding="utf-8")
     require(pub, "clientMemoryForType", "IOConnectMapMemory64 support")
