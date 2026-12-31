@@ -7,7 +7,6 @@
 #define DIVO_GPU_PUBLISH_H
 #include <stdint.h>
 #ifdef __cplusplus
-class IOService;
 extern "C" {
 #endif
 

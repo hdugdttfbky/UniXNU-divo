@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INCLUDE = ROOT / "ios16" / "gpu"
 
 UNIT = r'''
+struct IOService;
 #include "divo_gpu_publish.h"
 static_assert(sizeof(struct divo_kmd_params) == 24, "params");
 static_assert(sizeof(struct divo_kmd_bo_alloc) == 16, "bo_alloc");
