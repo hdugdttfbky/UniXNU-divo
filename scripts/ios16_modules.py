@@ -48,7 +48,8 @@ def emit_optional_modules(out, root, selected):
             builder = importlib.import_module('ios16_' + name + '_patch')
             getattr(builder, name + '_patch')(out, root)
     if 'gpu' in selected:
-        for name in ('0085-divo-gunyah-irq.patch', '0086-divo-gpu-pmap.patch'):
+        for name in ('0085-divo-gunyah-irq.patch', '0086-divo-gpu-pmap.patch',
+                     '0094-divo-gpu-sandbox-grant.patch'):
             shutil.copyfile(root / 'ios16' / name, out / name)
     registry = consolidate_modules(out)
     registry['modules'] = ['common', 'platform', *[name for name in DRIVERS if name in selected]]

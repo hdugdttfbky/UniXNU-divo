@@ -8,6 +8,7 @@ def gpu_patch(out, root):
     platform_patch(out, root)
     # Anchor on AMFI, present in every GUI profile, regardless of Wi-Fi selection.
     units = [p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.c')) if p.name != 'divo_gpu_fence_native.c']
+    units.append('divo_gpu_publish.cpp')
     added = ['iokit/Kernel/arm/DivoGPU.cpp                                   optional iokitcpp\n']
     added += ['iokit/Kernel/arm/'+name+' optional iokitcpp\n' for name in units]
     patch = ('--- a/iokit/conf/files.arm64\n+++ b/iokit/conf/files.arm64\n'
