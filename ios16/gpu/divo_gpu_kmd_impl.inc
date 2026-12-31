@@ -14,6 +14,35 @@
 
 #include "divo_gpu_publish.h"
 
+/* Friend accessor for DivoGPU's protected resident pool, SMMU tables and CP
+ * ring. DivoGPU declares `friend struct divo_gpu_kmd_access;` so the KMD ABI
+ * backend stays in one unit without widening driver state visibility. */
+struct divo_gpu_kmd_access {
+    static void tlbWrite32(DivoGPU *s, size_t at, uint32_t v) { s->smmuWrite32(s, at, v); }
+    static int tlbRead32(DivoGPU *s, size_t at, uint32_t *v) { return s->smmuRead32(s, at, v); }
+    static uint64_t *tables(DivoGPU *s) {
+        return s->gpuTableMemory ? (uint64_t *)s->gpuTableMemory->getBytesNoCopy() : NULL;
+    }
+    static uint64_t root(DivoGPU *s) { return s->gpuRoot; }
+    static size_t tablePages(DivoGPU *s) { return s->smmuGpuTables.table_pages; }
+    static bool hasTables(DivoGPU *s) { return s->gpuTableMemory != NULL; }
+    static bool cpReady(DivoGPU *s) {
+        return s->cpPrepDone && s->gmuActive &&
+               s->cpRingI < s->devPool.count && s->cpMemI < s->devPool.count;
+    }
+    static uint32_t *cpRing(DivoGPU *s) {
+        return (uint32_t *)s->devPointer(s->devPool.allocations[s->cpRingI].offset);
+    }
+    static volatile uint32_t *cpMem(DivoGPU *s) {
+        return (volatile uint32_t *)s->devPointer(s->devPool.allocations[s->cpMemI].offset);
+    }
+    static uint32_t cpMemIova(DivoGPU *s) {
+        return GGD_IOVA(s->devPool.allocations[s->cpMemI].offset);
+    }
+    static uint32_t gxRead(DivoGPU *s, uint32_t reg) { return s->gguGxRead(reg); }
+    static void gxWrite(DivoGPU *s, uint32_t reg, uint32_t v) { s->gguGxWrite(reg, v); }
+};
+
 enum {
     DIVO_KMD_VA_START = 0x6a000000u,
     DIVO_KMD_VA_BYTES = 0x04000000u, /* 64 MiB, disjoint from all GGD/HFI/GMU ranges */
@@ -70,11 +99,11 @@ static struct divo_kmd_bo *divoKmdFindToken(uint32_t token)
 static void divoKmdTlbSync(DivoGPU *self)
 {
     uint32_t st = 0;
-    self->smmuWrite32(self, 0x20000u + 0x618u, 0u); /* TLBIALL on GPU bank0 */
-    self->smmuWrite32(self, 0x20000u + 0x7f0u, 0xffffffffu); /* TLBSYNC */
+    divo_gpu_kmd_access::tlbWrite32(self, 0x20000u + 0x618u, 0u); /* TLBIALL on GPU bank0 */
+    divo_gpu_kmd_access::tlbWrite32(self, 0x20000u + 0x7f0u, 0xffffffffu); /* TLBSYNC */
     __asm__ volatile("dsb ish" ::: "memory");
     for (unsigned i = 0; i < 1000; ++i) {
-        if (self->smmuRead32(self, 0x20000u + 0x7f4u, &st) || !(st & 1u)) break;
+        if (divo_gpu_kmd_access::tlbRead32(self, 0x20000u + 0x7f4u, &st) || !(st & 1u)) break;
         IODelay(1);
     }
 }
@@ -83,11 +112,10 @@ static void divoKmdTlbSync(DivoGPU *self)
 static int divoKmdMapPages(DivoGPU *self, uint64_t iova, const uint64_t *pa,
     uint32_t pages, uint64_t attrs, bool map)
 {
-    if (!self || !self->gpuTableMemory || !self->gpuRoot || !pa || !pages)
+    uint64_t *tables = self ? divo_gpu_kmd_access::tables(self) : NULL;
+    if (!tables || !divo_gpu_kmd_access::root(self) || !pa || !pages)
         return 1;
-    uint64_t *tables = (uint64_t *)self->gpuTableMemory->getBytesNoCopy();
-    if (!tables) return 1;
-    uint64_t pool = self->gpuRoot;
+    uint64_t pool = divo_gpu_kmd_access::root(self);
     uint32_t next = divoKmd.next_table_page;
     static const unsigned shift[3] = { 30, 21, 12 };
     static const unsigned width[3] = { 2, 9, 9 };
@@ -120,7 +148,12 @@ static int divoKmdMapPages(DivoGPU *self, uint64_t iova, const uint64_t *pa,
 static int divoKmdMethodQuery(void *cookie, const void *in, uint32_t in_size,
     void *out, uint32_t *out_size)
 {
-    (void)cookie; (void)in; (void)in_size;
+    if (!divoKmd.next_table_page && cookie) {
+        divoKmd.next_table_page =
+            (uint32_t)divo_gpu_kmd_access::tablePages((DivoGPU *)cookie);
+        IOLog("DIVO GPU KMD: SMMU table_next=%u\n", divoKmd.next_table_page);
+    }
+    (void)in; (void)in_size;
     if (!out || !out_size || *out_size < sizeof(struct divo_kmd_params)) return 1;
     struct divo_kmd_params *p = (struct divo_kmd_params *)out;
     p->abi_version = DIVO_KMD_ABI_VERSION;
@@ -333,14 +366,12 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
         !out || !out_size || *out_size < sizeof(struct divo_kmd_submit_reply)) return 1;
     const struct divo_kmd_submit *req = (const struct divo_kmd_submit *)in;
     if (!req->buffer_count || req->buffer_count > DIVO_KMD_MAX_SUBMIT_BUFFERS ||
-        !cpPrepDone || !gmuActive || cpRingI >= devPool.count || cpMemI >= devPool.count)
+        !divo_gpu_kmd_access::cpReady(self))
         return 2;
-    uint32_t ring_off = devPool.allocations[cpRingI].offset;
-    uint32_t mem_off = devPool.allocations[cpMemI].offset;
-    uint32_t *ring = (uint32_t *)devPointer(ring_off);
-    volatile uint32_t *mp = (volatile uint32_t *)devPointer(mem_off);
+    uint32_t *ring = divo_gpu_kmd_access::cpRing(self);
+    volatile uint32_t *mp = divo_gpu_kmd_access::cpMem(self);
     if (!ring || !mp) return 3;
-    uint32_t wp = gguGxRead(0x807u);
+    uint32_t wp = divo_gpu_kmd_access::gxRead(self, 0x807u);
     uint32_t need = 5u + 5u * req->buffer_count;
     if (wp + need >= GGU_CP_RING_BYTES / 4u) return 4;
     divoKmdLock();
@@ -358,9 +389,9 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
         ring[at++] = (uint32_t)(b->bytes / 4u);
     }
     uint64_t fence = ++divoKmd.fence;
-    at = gguCpFence(ring, at, GGD_IOVA(mem_off), (uint32_t)fence);
+    at = gguCpFence(ring, at, divo_gpu_kmd_access::cpMemIova(self), (uint32_t)fence);
     if (!at || !gguFlush(ring, GGU_CP_RING_BYTES)) { divoKmdUnlock(); return 6; }
-    gguGxWrite(0x807u, at);
+    divo_gpu_kmd_access::gxWrite(self, 0x807u, at);
     divoKmd.last_wptr = at;
     divoKmd.last_fence = fence;
     divoKmdUnlock();
@@ -373,16 +404,18 @@ static int divoKmdMethodWaitFence(void *cookie, const void *in, uint32_t in_size
 {
     DivoGPU *self = (DivoGPU *)cookie;
     (void)out; (void)out_size;
-    if (!self || !in || in_size != sizeof(struct divo_kmd_wait_fence) || cpMemI >= devPool.count)
+    if (!self || !in || in_size != sizeof(struct divo_kmd_wait_fence) ||
+        !divo_gpu_kmd_access::cpReady(self))
         return 1;
     uint64_t fence = ((const struct divo_kmd_wait_fence *)in)->fence;
-    volatile uint32_t *mp = (volatile uint32_t *)devPointer(devPool.allocations[cpMemI].offset);
+    volatile uint32_t *mp = divo_gpu_kmd_access::cpMem(self);
     if (!mp) return 2;
     uint32_t cap = (uint32_t)(((const struct divo_kmd_wait_fence *)in)->timeout_ns / 100000u);
     if (!cap || cap > 20000u) cap = 20000u;
     for (uint32_t i = 0; i < cap; ++i) {
         if (!gguFlush((void *)mp, 64u)) return 3;
-        if (mp[1] == (uint32_t)fence && gguGxRead(0x806u) == divoKmd.last_wptr)
+        if (mp[1] == (uint32_t)fence &&
+            divo_gpu_kmd_access::gxRead(self, 0x806u) == divoKmd.last_wptr)
             return 0;
         IODelay(100);
     }
@@ -495,12 +528,11 @@ extern "C" const struct divo_gpu_kmd_ops *divo_gpu_kmd_backend_ops(void)
 {
     if (!divoKmd.registered) {
         divoKmd.next_table_page = 0;
-        if (gpuTableMemory) divoKmd.next_table_page = (uint32_t)smmuGpuTables.table_pages;
         divoKmd.foreground = 1u;
         divoKmd.background = 3u;
         divoKmd.registered = true;
-        IOLog("DIVO GPU KMD: ABI v2 backend ready va=%#x+%#x table_next=%u\n",
-            DIVO_KMD_VA_START, DIVO_KMD_VA_BYTES, divoKmd.next_table_page);
+        IOLog("DIVO GPU KMD: ABI v2 backend ready va=%#x+%#x\n",
+            DIVO_KMD_VA_START, DIVO_KMD_VA_BYTES);
     }
     return &divoKmdOps;
 }

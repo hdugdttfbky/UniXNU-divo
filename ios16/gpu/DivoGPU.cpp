@@ -96,6 +96,7 @@ extern "C" int divo_gpu_terminal(const char *command)
 }
 
 class DivoGPU : public IOService {
+    friend struct divo_gpu_kmd_access;
     OSDeclareDefaultStructors(DivoGPU)
     struct ggr_report bootGunyah;
     bool bootGunyahCaptured;
