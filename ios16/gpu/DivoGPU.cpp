@@ -870,6 +870,8 @@ void DivoGPU::reportStatus()
     }
 }
 
+int divo_gpu_kmd_selftest(DivoGPU *self);
+
 void DivoGPU::hfiCommand(unsigned requests)
 {
     if(!hostPrepared || mode!=3)return;
@@ -1252,6 +1254,11 @@ void DivoGPU::hfiCommand(unsigned requests)
         IOLog("DIVO GPU HFI: publish start\n");
         int pr=gpuHfiPublish();
         IOLog("DIVO GPU HFI: publish code=%d\n",pr);
+    }
+    if(requests&GGT_KMD_SELFTEST) {
+        IOLog("DIVO GPU KMD: selftest start\n");
+        int sr=divo_gpu_kmd_selftest(this);
+        IOLog("DIVO GPU KMD: selftest code=%d\n",sr);
     }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;

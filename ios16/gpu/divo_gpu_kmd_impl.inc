@@ -511,6 +511,95 @@ static int divoKmdMethodNote(void *cookie, const void *in, uint32_t in_size,
     return 0; /* Diagnostic hook: no host buffer required. */
 }
 
+/* GPU cache invalidate for read-back after device writes: `dc ivac` per line,
+ * then dsb ish. Companion of gguFlush (clean-only publication path). */
+static int divoKmdCacheInvalidate(void *p, size_t n)
+{
+    uintptr_t start = (uintptr_t)p, end, q;
+    uint64_t ctr, pa;
+    size_t line;
+    if (!p || !n || start < 0xffff000000000000ULL || n > (uintptr_t)-1 - start)
+        return 0;
+    pa = kvtophys(start);
+    if (!pa) return 0;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    line = (size_t)4 << ((ctr >> 16) & 15);
+    if (line > 4096) return 0;
+    start &= ~(uintptr_t)(line - 1);
+    end = ((uintptr_t)p + n - 1) & ~(uintptr_t)(line - 1);
+    for (q = start;; q += line) {
+        __asm__ volatile("dc ivac, %0" :: "r"(q) : "memory");
+        if (q == end) break;
+    }
+    __asm__ volatile("dsb ish" ::: "memory");
+    return 1;
+}
+
+/* Kernel-side hardware closure of the KMD BO path: allocate a BO, map it at a
+ * client IOVA, fill an indirect buffer with CP_MEM_WRITE magic words, submit
+ * it through the real KMD Submit/WaitFence path, then read the BO back. */
+int divo_gpu_kmd_selftest(DivoGPU *self)
+{
+    if (!self || !divo_gpu_kmd_access::cpReady(self)) return 1;
+    struct divo_kmd_bo_alloc alloc_req = { 0x2000u, 12u, 0u };
+    struct divo_kmd_bo_alloc_reply alloc_rep = {};
+    uint32_t out = sizeof(alloc_rep);
+    int rc = divoKmdMethodBoAlloc(self, &alloc_req, sizeof(alloc_req), &alloc_rep, &out);
+    if (rc) { IOLog("DIVO GPU KMD SELFTEST: alloc failed code=%d\n", rc); return 2; }
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFind(alloc_rep.handle);
+    uint64_t iova = bo ? DIVO_KMD_VA_START : 0;
+    divoKmdUnlock();
+    if (!bo) return 3;
+    struct divo_kmd_bo_map map_req = { alloc_rep.handle, iova, 3u, 1u, 3u, 0u };
+    struct divo_kmd_bo_map_reply map_rep = {};
+    out = sizeof(map_rep);
+    rc = divoKmdMethodBoMap(self, &map_req, sizeof(map_req), &map_rep, &out);
+    if (rc) { IOLog("DIVO GPU KMD SELFTEST: map failed code=%d\n", rc); return 4; }
+    uint32_t *cpu = (uint32_t *)bo->md->getBytesNoCopy();
+    if (!cpu) return 5;
+    const uint32_t magic = 0x4b4d4455u; /* 'UDMK' */
+    const uint32_t words = 8u;
+    bzero(cpu, 0x2000u);
+    unsigned at = 0;
+    for (uint32_t i = 0; i < words; ++i) {
+        uint32_t dst = (uint32_t)(iova + 0x1000u + i * 4u);
+        if (at + 4u > 0x2000u / 4u) return 6;
+        cpu[at++] = gguPm4(0x3du, 3u); /* CP_MEM_WRITE */
+        cpu[at++] = dst;
+        cpu[at++] = 0u;
+        cpu[at++] = magic + i;
+    }
+    if (!gguFlush(cpu, 0x2000u)) return 7;
+    struct divo_kmd_submit sub = {};
+    sub.buffer_count = 1u;
+    sub.buffers[0] = { alloc_rep.handle, iova, at * 4u };
+    struct divo_kmd_submit_reply sub_rep = {};
+    out = sizeof(sub_rep);
+    rc = divoKmdMethodSubmit(self, &sub, sizeof(sub), &sub_rep, &out);
+    if (rc) { IOLog("DIVO GPU KMD SELFTEST: submit failed code=%d fence=%llu\n", rc,
+        (unsigned long long)sub_rep.fence); return 8; }
+    struct divo_kmd_wait_fence wait = { sub_rep.fence, 2000000000ull };
+    rc = divoKmdMethodWaitFence(self, &wait, sizeof(wait), NULL, NULL);
+    IOLog("DIVO GPU KMD SELFTEST: fence=%llu wait code=%d rptr=%u wptr=%u hw_fault=%#x\n",
+        (unsigned long long)sub_rep.fence, rc,
+        divo_gpu_kmd_access::gxRead(self, 0x806u),
+        divo_gpu_kmd_access::gxRead(self, 0x807u),
+        divo_gpu_kmd_access::gxRead(self, 0x821u));
+    if (rc) return 9;
+    if (!divoKmdCacheInvalidate(cpu, 0x2000u)) return 10;
+    uint32_t bad = 0;
+    for (uint32_t i = 0; i < words; ++i)
+        if (cpu[0x1000u / 4u + i] != magic + i) ++bad;
+    IOLog("DIVO GPU KMD SELFTEST: loopback words=%u bad=%u w0=%#x expect=%#x\n",
+        words, bad, cpu[0x1000u / 4u], magic);
+    struct divo_kmd_bo_free free_req = { alloc_rep.handle };
+    int fr = divoKmdMethodBoFree(self, &free_req, sizeof(free_req), NULL, NULL);
+    if (bad) return 11;
+    if (fr) return 12;
+    return 0;
+}
+
 static const struct divo_gpu_kmd_ops divoKmdOps = {
     {
         NULL,

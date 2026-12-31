@@ -72,6 +72,11 @@ def main():
     require(impl, "divoKmdTlbSync", "SMMU TLB invalidation")
     require(impl, "GGU_CP_RING_BYTES", "CP ring guard")
     require(impl, "gguPm4(0x3fu, 3u)", "CP_INDIRECT_BUFFER submission")
+    require(impl, "int divo_gpu_kmd_selftest(DivoGPU *self)", "kernel loopback selftest")
+    require(impl, "divoKmdCacheInvalidate", "read-back cache invalidate")
+    term = (INCLUDE / "divo_gpu_terminal.h").read_text(encoding="utf-8")
+    require(term, 'gg_terminal_equal(command,"gpu.kmd.selftest")?GGT_KMD_SELFTEST', "terminal command")
+    require(term, "GGT_KMD_SELFTEST=1073741824", "terminal bit")
     require(gmu, "divo_gpu_kmd_register(divo_gpu_kmd_backend_ops(), this)", "DivoGPU backend cookie")
     # Client arena must not alias the pre-existing GGD pool or HFI/GMU windows.
     assert "GGD_BASE=0x61000000" in dev

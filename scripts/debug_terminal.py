@@ -27,7 +27,7 @@ DEVICE_COMMANDS = ('help', 'ping', 'status', 'replay', 'sample', 'features',
                    'gpu.gmu.load','gpu.gmu.start','gpu.gmu.status','gpu.hfi.door','gpu.clk','gpu.stack','gpu.share',
                    'gpu.hfi.tables','gpu.hfi.core','gpu.hfi.startcmd','gpu.hfi.gx','gpu.hfi.cp','gpu.hfi.gxend',
                    'gpu.hfi.zap','gpu.hfi.ttbr0','gpu.hfi.coh','gpu.hfi.irq','gpu.hfi.clientvm','gpu.hfi.spiirq',
-                   'gpu.hfi.publish',
+                   'gpu.hfi.publish','gpu.kmd.selftest',
                    'screen.start','screen.stop','screen.snapshot',
                    'input.status','input.release','input.keepalive')
 TOPICS = {
@@ -64,6 +64,7 @@ HELP = '''Device commands (new kernel needed except help/ping/status/replay/samp
   gpu.hfi.gx              HFI vote(id30) + OOB GX power-on handshake, read RBBM status
   gpu.hfi.cp              configure Gen7_9_1 CP, init ring and verify direct CP DMA
   gpu.hfi.gxend           release GX: SQE halt, OOB clear, HFI slumber, AO fence clear
+  gpu.kmd.selftest        KMD ABI loopback: BO alloc/map, CP_INDIRECT_BUFFER submit, fence, read-back
   audio.status           audio implementation stage; no live hardware query
   audio.map              firmware/source board metadata; does not map MMIO
   audio.preflight        opted-in runtime firmware/provider status
