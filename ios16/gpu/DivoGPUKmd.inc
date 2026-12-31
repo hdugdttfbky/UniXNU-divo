@@ -1,0 +1,507 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent
+ * DivoGPU hardware backend for the NativeAdreno KMD ABI v2 user client.
+ * Included at the end of DivoGPU.cpp, after all DivoGPU implementation headers,
+ * so it can reuse the resident host pool, CP ring and SMMU page tables.
+ *
+ * This is an explicit development-only BO/GPUVA service: BOs are backed by
+ * physically contiguous pinned RAM, mapped into the owned GPU SMMU context
+ * at client-selected 4 KiB IOVAs in [0x6a000000, 0x6e000000), and submitted
+ * through the already verified GX CP ring. No cross-process isolation beyond
+ * handle ownership is claimed.
+ */
+#ifndef DIVO_GPU_KMD_IMPL_H
+#define DIVO_GPU_KMD_IMPL_H
+
+#include "divo_gpu_publish.h"
+
+enum {
+    DIVO_KMD_VA_START = 0x6a000000u,
+    DIVO_KMD_VA_BYTES = 0x04000000u, /* 64 MiB, disjoint from all GGD/HFI/GMU ranges */
+    DIVO_KMD_MAX_BO = 128u,
+    DIVO_KMD_MAX_BO_BYTES = 0x400000u,
+    DIVO_KMD_TOKEN_BASE = 0x10000000u,
+    DIVO_KMD_TABLE_PAGES = 128u
+};
+
+struct divo_kmd_bo {
+    uint64_t handle, bytes, pa, iova;
+    uint32_t align_log2, token, metadata_bytes;
+    bool used, mapped, imported;
+    IOBufferMemoryDescriptor *alloc_md;
+    IOMemoryDescriptor *md;
+    char metadata[64];
+};
+
+struct divo_kmd_state {
+    IOLock *lock;
+    struct divo_kmd_bo bo[DIVO_KMD_MAX_BO];
+    uint64_t next_handle, fence, last_fence, last_wptr;
+    uint64_t faults, suspends;
+    uint32_t next_table_page;
+    uint32_t foreground, background;
+    bool registered;
+};
+
+static struct divo_kmd_state divoKmd;
+
+static void divoKmdLock(void)
+{
+    if (!divoKmd.lock) divoKmd.lock = IOLockAlloc();
+    if (divoKmd.lock) IOLockLock(divoKmd.lock);
+}
+static void divoKmdUnlock(void)
+{
+    if (divoKmd.lock) IOLockUnlock(divoKmd.lock);
+}
+static struct divo_kmd_bo *divoKmdFind(uint64_t handle)
+{
+    for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
+        if (divoKmd.bo[i].used && divoKmd.bo[i].handle == handle)
+            return &divoKmd.bo[i];
+    return NULL;
+}
+static struct divo_kmd_bo *divoKmdFindToken(uint32_t token)
+{
+    for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
+        if (divoKmd.bo[i].used && divoKmd.bo[i].token == token)
+            return &divoKmd.bo[i];
+    return NULL;
+}
+static void divoKmdTlbSync(DivoGPU *self)
+{
+    uint32_t st = 0;
+    self->smmuWrite32(self, 0x20000u + 0x618u, 0u); /* TLBIALL on GPU bank0 */
+    self->smmuWrite32(self, 0x20000u + 0x7f0u, 0xffffffffu); /* TLBSYNC */
+    __asm__ volatile("dsb ish" ::: "memory");
+    for (unsigned i = 0; i < 1000; ++i) {
+        if (self->smmuRead32(self, 0x20000u + 0x7f4u, &st) || !(st & 1u)) break;
+        IODelay(1);
+    }
+}
+/* Walk/update the live 32-bit LPAE level 1/2/3 tables owned by this service.
+ * All table storage is pre-allocated contiguous kernel RAM at gpuRoot. */
+static int divoKmdMapPages(DivoGPU *self, uint64_t iova, const uint64_t *pa,
+    uint32_t pages, uint64_t attrs, bool map)
+{
+    if (!self || !self->gpuTableMemory || !self->gpuRoot || !pa || !pages)
+        return 1;
+    uint64_t *tables = (uint64_t *)self->gpuTableMemory->getBytesNoCopy();
+    if (!tables) return 1;
+    uint64_t pool = self->gpuRoot;
+    uint32_t next = divoKmd.next_table_page;
+    static const unsigned shift[3] = { 30, 21, 12 };
+    static const unsigned width[3] = { 2, 9, 9 };
+    for (uint32_t p = 0; p < pages; ++p) {
+        uint64_t va = iova + (uint64_t)p * 4096u;
+        if (va >= (1u << 32)) return 2;
+        size_t table = 0;
+        for (unsigned level = 0; level < 3; ++level) {
+            size_t slot = table * 512u + ((va >> shift[level]) & ((1u << width[level]) - 1u));
+            if (!tables[slot]) {
+                if (!map) break;
+                if (next >= DIVO_KMD_TABLE_PAGES) return 3;
+                tables[slot] = (pool + 4096u * next) | 3u;
+                ++next;
+            }
+            uint64_t entry = tables[slot] & UINT64_C(0x0000fffffffff000);
+            if (entry < pool || entry >= pool + 4096u * DIVO_KMD_TABLE_PAGES) return 4;
+            table = (size_t)((entry - pool) / 4096u);
+        }
+        if (table >= DIVO_KMD_TABLE_PAGES) return 4;
+        size_t leaf = table * 512u + ((va >> 12) & 511u);
+        tables[leaf] = map ? (pa[p] | attrs) : 0u;
+    }
+    divoKmd.next_table_page = next;
+    if (!divo_gpu_cache_publish(tables, DIVO_KMD_TABLE_PAGES * 4096u)) return 5;
+    divoKmdTlbSync(self);
+    return 0;
+}
+
+static int divoKmdMethodQuery(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)in; (void)in_size;
+    if (!out || !out_size || *out_size < sizeof(struct divo_kmd_params)) return 1;
+    struct divo_kmd_params *p = (struct divo_kmd_params *)out;
+    p->abi_version = DIVO_KMD_ABI_VERSION;
+    p->input_bits = 48u;
+    p->output_bits = 40u;
+    p->flags = DIVO_KMD_PARAMS_HOST_IMPORT | DIVO_KMD_PARAMS_SUBMIT_BATCH;
+    p->max_bo_bytes = DIVO_KMD_MAX_BO_BYTES;
+    *out_size = sizeof(*p);
+    return 0;
+}
+static int divoKmdMethodGetDeviceInfo(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)in; (void)in_size;
+    if (!out || !out_size || *out_size < sizeof(struct divo_kmd_device_info)) return 1;
+    struct divo_kmd_device_info *p = (struct divo_kmd_device_info *)out;
+    p->chip_id = 0x43051401u;
+    p->gmem_bytes = 0x01000000u;
+    p->gmem_base = UINT64_C(0x0000010000000000);
+    p->uche_trap_base = UINT64_C(0x0000010000400000);
+    p->va_start = DIVO_KMD_VA_START;
+    p->va_size = DIVO_KMD_VA_BYTES;
+    p->highest_bank_bit = 13u;
+    p->ubwc_swizzle = 7u;
+    p->macrotile_mode = 1u;
+    p->ubwc_version = 4u;
+    p->flags = DIVO_KMD_DEVICE_CLIENT_IOVA;
+    p->reserved = 0u;
+    *out_size = sizeof(*p);
+    return 0;
+}
+static int divoKmdMethodBoAlloc(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    DivoGPU *self = (DivoGPU *)cookie;
+    if (!self || !in || in_size != sizeof(struct divo_kmd_bo_alloc) ||
+        !out || !out_size || *out_size < sizeof(struct divo_kmd_bo_alloc_reply)) return 1;
+    const struct divo_kmd_bo_alloc *req = (const struct divo_kmd_bo_alloc *)in;
+    uint64_t bytes = (req->bytes + 4095u) & ~UINT64_C(4095);
+    if (!bytes || bytes > DIVO_KMD_MAX_BO_BYTES || req->align_log2 < 12 ||
+        req->align_log2 > 24 || req->contiguous > 1) return 2;
+    IOBufferMemoryDescriptor *md = gpuAllocateHostMemory((size_t)bytes);
+    if (!md) return 3;
+    IOByteCount span = 0;
+    uint64_t pa = md->getPhysicalSegment(0, &span, kIOMemoryMapperNone);
+    if (!pa || (uint64_t)span < bytes) { md->release(); return 4; }
+    divoKmdLock();
+    struct divo_kmd_bo *bo = NULL;
+    for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
+        if (!divoKmd.bo[i].used) { bo = &divoKmd.bo[i]; break; }
+    if (!bo) { divoKmdUnlock(); md->release(); return 5; }
+    *bo = (struct divo_kmd_bo){};
+    bo->used = true;
+    bo->handle = ++divoKmd.next_handle;
+    bo->bytes = bytes;
+    bo->align_log2 = req->align_log2;
+    bo->pa = pa;
+    bo->alloc_md = md;
+    bo->md = md;
+    bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
+    divoKmdUnlock();
+    ((struct divo_kmd_bo_alloc_reply *)out)->handle = bo->handle;
+    *out_size = sizeof(struct divo_kmd_bo_alloc_reply);
+    return 0;
+}
+static int divoKmdMethodBoImport(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    DivoGPU *self = (DivoGPU *)cookie;
+    if (!self || !in || in_size != sizeof(struct divo_kmd_bo_import) ||
+        !out || !out_size || *out_size < sizeof(struct divo_kmd_bo_alloc_reply)) return 1;
+    const struct divo_kmd_bo_import *req = (const struct divo_kmd_bo_import *)in;
+    uint64_t bytes = (req->bytes + 4095u) & ~UINT64_C(4095);
+    if (!req->address || !bytes || bytes > DIVO_KMD_MAX_BO_BYTES) return 2;
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withAddressRange(
+        (vm_address_t)req->address, (vm_size_t)bytes, kIODirectionInOut, current_task());
+    if (!md || md->prepare() != kIOReturnSuccess) {
+        if (md) md->release();
+        return 3;
+    }
+    divoKmdLock();
+    struct divo_kmd_bo *bo = NULL;
+    for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
+        if (!divoKmd.bo[i].used) { bo = &divoKmd.bo[i]; break; }
+    if (!bo) { divoKmdUnlock(); md->complete(); md->release(); return 5; }
+    *bo = (struct divo_kmd_bo){};
+    bo->used = true;
+    bo->imported = true;
+    bo->handle = ++divoKmd.next_handle;
+    bo->bytes = bytes;
+    bo->align_log2 = 12u;
+    bo->md = md;
+    bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
+    divoKmdUnlock();
+    ((struct divo_kmd_bo_alloc_reply *)out)->handle = bo->handle;
+    *out_size = sizeof(struct divo_kmd_bo_alloc_reply);
+    return 0;
+}
+static int divoKmdMethodBoMap(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    DivoGPU *self = (DivoGPU *)cookie;
+    if (!self || !in || in_size != sizeof(struct divo_kmd_bo_map) ||
+        !out || !out_size || *out_size < sizeof(struct divo_kmd_bo_map_reply)) return 1;
+    const struct divo_kmd_bo_map *req = (const struct divo_kmd_bo_map *)in;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFind(req->handle);
+    if (!bo || (req->iova & 4095u) || req->iova < DIVO_KMD_VA_START ||
+        req->iova > DIVO_KMD_VA_START + DIVO_KMD_VA_BYTES - bo->bytes ||
+        req->writeback > 1 || (req->shareability != 2 && req->shareability != 3)) {
+        divoKmdUnlock(); return 2;
+    }
+    uint32_t pages = (uint32_t)(bo->bytes / 4096u);
+    uint64_t *pas = (uint64_t *)IOMalloc((size_t)pages * sizeof(uint64_t));
+    if (!pas) { divoKmdUnlock(); return 3; }
+    for (uint32_t i = 0; i < pages; ++i) {
+        IOByteCount span = 0;
+        uint64_t pa = bo->md->getPhysicalSegment((IOByteCount)i * 4096u, &span,
+            kIOMemoryMapperNone);
+        if (!pa || span < 4096u) { IOFree(pas, (size_t)pages * sizeof(uint64_t)); divoKmdUnlock(); return 4; }
+        pas[i] = pa;
+    }
+    uint64_t attrs = (1u << 11) | (1u << 10) | 3u | (UINT64_C(3) << 53) | (1u << 6) |
+        ((uint64_t)req->shareability << 8) | (req->writeback ? 4u : 0u);
+    if (!(req->permissions & 2u)) attrs |= 1u << 7; /* RO */
+    int rc = divoKmdMapPages(self, req->iova, pas, pages, attrs, true);
+    IOFree(pas, (size_t)pages * sizeof(uint64_t));
+    if (!rc) {
+        if (bo->mapped) {
+            uint64_t zero = 0;
+            (void)divoKmdMapPages(self, bo->iova, &zero, (uint32_t)(bo->bytes / 4096u), 0, false);
+        }
+        bo->mapped = true;
+        bo->iova = req->iova;
+    }
+    divoKmdUnlock();
+    if (rc) return 5;
+    ((struct divo_kmd_bo_map_reply *)out)->iova = req->iova;
+    *out_size = sizeof(struct divo_kmd_bo_map_reply);
+    return 0;
+}
+static int divoKmdMethodBoFree(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    DivoGPU *self = (DivoGPU *)cookie;
+    (void)out; (void)out_size;
+    if (!self || !in || in_size != sizeof(struct divo_kmd_bo_free)) return 1;
+    uint64_t handle = ((const struct divo_kmd_bo_free *)in)->handle;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFind(handle);
+    if (!bo) { divoKmdUnlock(); return 2; }
+    if (bo->mapped) {
+        uint64_t zero = 0;
+        (void)divoKmdMapPages(self, bo->iova, &zero, (uint32_t)(bo->bytes / 4096u), 0, false);
+    }
+    IOMemoryDescriptor *md = bo->md;
+    IOBufferMemoryDescriptor *alloc = bo->alloc_md;
+    bool imported = bo->imported;
+    *bo = (struct divo_kmd_bo){};
+    divoKmdUnlock();
+    if (imported && md) { md->complete(); md->release(); }
+    else if (alloc) alloc->release();
+    return 0;
+}
+static void *divoKmdCpuMemory(void *cookie, uint32_t token)
+{
+    (void)cookie;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFindToken(token);
+    IOMemoryDescriptor *md = bo ? bo->md : NULL;
+    if (md) md->retain();
+    divoKmdUnlock();
+    return md;
+}
+static int divoKmdMethodBoCpuMap(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie;
+    if (!in || in_size != sizeof(struct divo_kmd_bo_cpu_map) ||
+        !out || !out_size || *out_size < sizeof(struct divo_kmd_bo_cpu_map_reply)) return 1;
+    uint64_t handle = ((const struct divo_kmd_bo_cpu_map *)in)->handle;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFind(handle);
+    if (!bo) { divoKmdUnlock(); return 2; }
+    struct divo_kmd_bo_cpu_map_reply *r = (struct divo_kmd_bo_cpu_map_reply *)out;
+    r->token = bo->token;
+    r->reserved = 0;
+    r->bytes = bo->bytes;
+    divoKmdUnlock();
+    *out_size = sizeof(*r);
+    return 0;
+}
+static int divoKmdMethodBoCpuUnmap(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)out; (void)out_size;
+    if (!in || in_size != sizeof(struct divo_kmd_bo_cpu_unmap)) return 1;
+    const struct divo_kmd_bo_cpu_unmap *req = (const struct divo_kmd_bo_cpu_unmap *)in;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFind(req->handle);
+    int rc = (bo && bo->token == req->token) ? 0 : 2;
+    divoKmdUnlock();
+    return rc;
+}
+static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    DivoGPU *self = (DivoGPU *)cookie;
+    if (!self || !in || in_size != sizeof(struct divo_kmd_submit) ||
+        !out || !out_size || *out_size < sizeof(struct divo_kmd_submit_reply)) return 1;
+    const struct divo_kmd_submit *req = (const struct divo_kmd_submit *)in;
+    if (!req->buffer_count || req->buffer_count > DIVO_KMD_MAX_SUBMIT_BUFFERS ||
+        !cpPrepDone || !gmuActive || cpRingI >= devPool.count || cpMemI >= devPool.count)
+        return 2;
+    uint32_t ring_off = devPool.allocations[cpRingI].offset;
+    uint32_t mem_off = devPool.allocations[cpMemI].offset;
+    uint32_t *ring = (uint32_t *)devPointer(ring_off);
+    volatile uint32_t *mp = (volatile uint32_t *)devPointer(mem_off);
+    if (!ring || !mp) return 3;
+    uint32_t wp = gguGxRead(0x807u);
+    uint32_t need = 5u + 5u * req->buffer_count;
+    if (wp + need >= GGU_CP_RING_BYTES / 4u) return 4;
+    divoKmdLock();
+    unsigned at = wp;
+    for (uint32_t i = 0; i < req->buffer_count; ++i) {
+        const struct divo_kmd_submit_buffer *b = &req->buffers[i];
+        struct divo_kmd_bo *bo = divoKmdFind(b->handle);
+        if (!bo || !bo->mapped || !b->bytes || (b->bytes & 3u) ||
+            b->iova < bo->iova || b->iova + b->bytes > bo->iova + bo->bytes) {
+            divoKmdUnlock(); return 5;
+        }
+        ring[at++] = gguPm4(0x3fu, 3u); /* CP_INDIRECT_BUFFER */
+        ring[at++] = (uint32_t)b->iova;
+        ring[at++] = (uint32_t)(b->iova >> 32);
+        ring[at++] = (uint32_t)(b->bytes / 4u);
+    }
+    uint64_t fence = ++divoKmd.fence;
+    at = gguCpFence(ring, at, GGD_IOVA(mem_off), (uint32_t)fence);
+    if (!at || !gguFlush(ring, GGU_CP_RING_BYTES)) { divoKmdUnlock(); return 6; }
+    gguGxWrite(0x807u, at);
+    divoKmd.last_wptr = at;
+    divoKmd.last_fence = fence;
+    divoKmdUnlock();
+    ((struct divo_kmd_submit_reply *)out)->fence = fence;
+    *out_size = sizeof(struct divo_kmd_submit_reply);
+    return 0;
+}
+static int divoKmdMethodWaitFence(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    DivoGPU *self = (DivoGPU *)cookie;
+    (void)out; (void)out_size;
+    if (!self || !in || in_size != sizeof(struct divo_kmd_wait_fence) || cpMemI >= devPool.count)
+        return 1;
+    uint64_t fence = ((const struct divo_kmd_wait_fence *)in)->fence;
+    volatile uint32_t *mp = (volatile uint32_t *)devPointer(devPool.allocations[cpMemI].offset);
+    if (!mp) return 2;
+    uint32_t cap = (uint32_t)(((const struct divo_kmd_wait_fence *)in)->timeout_ns / 100000u);
+    if (!cap || cap > 20000u) cap = 20000u;
+    for (uint32_t i = 0; i < cap; ++i) {
+        if (!gguFlush((void *)mp, 64u)) return 3;
+        if (mp[1] == (uint32_t)fence && gguGxRead(0x806u) == divoKmd.last_wptr)
+            return 0;
+        IODelay(100);
+    }
+    return 4;
+}
+static int divoKmdMethodTimestamp(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)in; (void)in_size;
+    if (!out || !out_size || *out_size < sizeof(struct divo_kmd_timestamp)) return 1;
+    uint64_t t = 0;
+    clock_get_uptime(&t);
+    ((struct divo_kmd_timestamp *)out)->ticks = t;
+    *out_size = sizeof(struct divo_kmd_timestamp);
+    return 0;
+}
+static int divoKmdMethodStatus(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)in; (void)in_size;
+    if (!out || !out_size || *out_size < sizeof(struct divo_kmd_status)) return 1;
+    divoKmdLock();
+    ((struct divo_kmd_status *)out)->faults = divoKmd.faults;
+    ((struct divo_kmd_status *)out)->suspends = divoKmd.suspends;
+    divoKmdUnlock();
+    *out_size = sizeof(struct divo_kmd_status);
+    return 0;
+}
+static int divoKmdMethodSetMetadata(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)out; (void)out_size;
+    if (!in || in_size != sizeof(struct divo_kmd_metadata)) return 1;
+    const struct divo_kmd_metadata *req = (const struct divo_kmd_metadata *)in;
+    if (req->bytes > 64u) return 2;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFind(req->handle);
+    if (!bo) { divoKmdUnlock(); return 3; }
+    memcpy(bo->metadata, req->text, req->bytes);
+    bo->metadata_bytes = req->bytes;
+    divoKmdUnlock();
+    return 0;
+}
+static int divoKmdMethodGetMetadata(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie;
+    if (!in || in_size != sizeof(struct divo_kmd_metadata) ||
+        !out || !out_size || *out_size < sizeof(struct divo_kmd_metadata)) return 1;
+    const struct divo_kmd_metadata *req = (const struct divo_kmd_metadata *)in;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = divoKmdFind(req->handle);
+    if (!bo) { divoKmdUnlock(); return 2; }
+    struct divo_kmd_metadata *r = (struct divo_kmd_metadata *)out;
+    r->handle = req->handle;
+    r->bytes = bo->metadata_bytes;
+    r->reserved = 0;
+    memcpy(r->text, bo->metadata, bo->metadata_bytes);
+    divoKmdUnlock();
+    *out_size = sizeof(*r);
+    return 0;
+}
+static int divoKmdMethodCreateQueue(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)in; (void)in_size;
+    if (!cookie || !out || !out_size || *out_size < sizeof(struct divo_kmd_queue_reply)) return 1;
+    ((struct divo_kmd_queue_reply *)out)->queue = 1u; /* single resident CP ring */
+    *out_size = sizeof(struct divo_kmd_queue_reply);
+    return 0;
+}
+static int divoKmdMethodCloseQueue(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)in; (void)in_size; (void)out; (void)out_size;
+    return 0;
+}
+static int divoKmdMethodSetPriority(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)out; (void)out_size;
+    if (!in || in_size != sizeof(struct divo_kmd_priority)) return 1;
+    divoKmdLock();
+    divoKmd.foreground = ((const struct divo_kmd_priority *)in)->foreground;
+    divoKmd.background = ((const struct divo_kmd_priority *)in)->background;
+    divoKmdUnlock();
+    return 0;
+}
+static int divoKmdMethodNote(void *cookie, const void *in, uint32_t in_size,
+    void *out, uint32_t *out_size)
+{
+    (void)cookie; (void)in; (void)in_size; (void)out; (void)out_size;
+    return 0; /* Diagnostic hook: no host buffer required. */
+}
+
+static const struct divo_gpu_kmd_ops divoKmdOps = {
+    {
+        NULL,
+        divoKmdMethodQuery, divoKmdMethodBoAlloc, divoKmdMethodBoMap,
+        divoKmdMethodBoFree, divoKmdMethodSubmit, divoKmdMethodWaitFence,
+        divoKmdMethodTimestamp, divoKmdMethodStatus, divoKmdMethodSetMetadata,
+        divoKmdMethodGetMetadata, divoKmdMethodCreateQueue, divoKmdMethodCloseQueue,
+        divoKmdMethodBoCpuMap, divoKmdMethodBoCpuUnmap, divoKmdMethodGetDeviceInfo,
+        divoKmdMethodBoImport, divoKmdMethodSetPriority, divoKmdMethodNote
+    },
+    divoKmdCpuMemory
+};
+
+extern "C" const struct divo_gpu_kmd_ops *divo_gpu_kmd_backend_ops(void)
+{
+    if (!divoKmd.registered) {
+        divoKmd.next_table_page = 0;
+        if (gpuTableMemory) divoKmd.next_table_page = (uint32_t)smmuGpuTables.table_pages;
+        divoKmd.foreground = 1u;
+        divoKmd.background = 3u;
+        divoKmd.registered = true;
+        IOLog("DIVO GPU KMD: ABI v2 backend ready va=%#x+%#x table_next=%u\n",
+            DIVO_KMD_VA_START, DIVO_KMD_VA_BYTES, divoKmd.next_table_page);
+    }
+    return &divoKmdOps;
+}
+#endif

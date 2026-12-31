@@ -1330,7 +1330,7 @@ int DivoGPU::gpuHfiGxEnd()
 #include "divo_gpu_hfi_alloc_impl.h"
 #include "divo_gpu_stack_impl.h"
 #include "divo_gpu_share_impl.h"
-#include "divo_gpu_kmd_impl.h"
+#include "DivoGPUKmd.inc"
 void DivoGPU::worker(void *cookie,wait_result_t)
 {
     DivoGPU *self=(DivoGPU *)cookie;
