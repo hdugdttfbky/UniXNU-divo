@@ -52,6 +52,7 @@ extern "C" int divo_gpu_cache_publish(const void *, size_t);
 #include "divo_platform_power.h"
 #include "divo_gpu_control.h"
 #include "divo_gpu_terminal.h"
+#include "divo_gpu_gunyah_irq.h"
 struct DivoGPU {
     unsigned mode, reservationCount, firmwarePowerState;
     bool hostPrepared, firmwareVerified, smmuActive, gmuFaulted, manualMemoryPinned;
@@ -145,6 +146,8 @@ struct DivoGPU {
     int gpuHfiCoh();
     int gpuHfiIrq();
     int gpuHfiClientVm();
+    int gpuHfiSpiIrq();
+    static volatile uint32_t spiIrqCount;
     IOBufferMemoryDescriptor *ttbr0Table;
     uint64_t ttbr0Root;
     bool ttbr0Built;

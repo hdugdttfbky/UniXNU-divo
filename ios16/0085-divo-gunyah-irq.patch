@@ -1,6 +1,6 @@
 --- a/pexpert/arm/pe_fiq.c
 +++ b/pexpert/arm/pe_fiq.c
-@@ -11,6 +11,17 @@
+@@ -11,6 +11,14 @@
  #include <machine/machine_routines.h>
  #include <pexpert/device_tree.h>
  #include <pexpert/arm64/board_config.h>
@@ -8,17 +8,14 @@
 +/* pe_fiq.c compiles without osfmk/arm exported headers; the topology,
 + * cpu_data and interrupt-state residency check lives in machine_routines.c. */
 +#include "../../iokit/Kernel/arm/divo_gpu_gunyah_irq.h"
-+#endif
-+ 
-+#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
++extern int divo_gpu_gunyah_irq_uncontended(void);
 +static unsigned divo_gunyah_gic_initialized;
 +static uint64_t divo_gunyah_gic_bytes;
-+extern int divo_gpu_gunyah_irq_uncontended(void);
 +#endif
  
  
  #if HAS_GIC_V3
-@@ -76,6 +87,9 @@
+@@ -86,6 +94,9 @@
  void
  pe_init_fiq()
  {
@@ -28,17 +25,17 @@
  	int error;
  	DTEntry entry;
  
-@@ -98,6 +112,9 @@
+@@ -133,6 +144,9 @@
+ 
+ 		uint64_t const gicd_base_prop = ((uint64_t const *) prop)[0];
  		uint64_t const gicd_size_prop = ((uint64_t const *) prop)[1];
- 		uint64_t const gicr_base_prop = ((uint64_t const *) prop)[2];
- 		uint64_t const gicr_size_prop = ((uint64_t const *) prop)[3];
 +#if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
 +		divo_gunyah_gic_bytes = gicd_size_prop;
 +#endif
+ 		uint64_t const gicr_base_prop = ((uint64_t const *) prop)[2];
+ 		uint64_t const gicr_size_prop = ((uint64_t const *) prop)[3];
  
- 		// Find GICD base address
- 		gicd_base = ml_io_map(soc_base_phys + gicd_base_prop, gicd_size_prop);
-@@ -213,6 +230,7 @@
+@@ -233,6 +247,7 @@
  	}
  	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);
  	__builtin_arm_isb(ISB_SY);
@@ -46,7 +43,7 @@
  #else
  	// Enable the forwarding of the vtimer interrupt
  	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
-@@ -228,3 +246,111 @@
+@@ -248,3 +263,194 @@
  {
  }
  #endif
@@ -138,10 +135,93 @@
 +	(void)ml_set_interrupts_enabled(saved == 1);
 +	return valid;
 +}
++/* ---- SPI handler table (equivalent of ArmCpu armcpu_spi_attach) --------- *
++ * Each slot owns one GICv3 SPI: group 1 NS, priority 0xa0, level or edge
++ * trigger per the caller, routed to the boot CPU. The handler runs in
++ * sleh_irq before the end-of-interrupt write and must quiesce its own source. This
++ * table is consulted before the legacy GICD polling lease so reserved polling
++ * INTIDs keep their old behaviour. */
++static struct ggirq_spi divo_gunyah_spi[GGIRQ_SPI_SLOTS];
++static uint32_t divo_gunyah_spi_used;
++
++static uint64_t divo_gunyah_boot_affinity(void)
++{
++	/* boot_cpu->phys_id is MPIDR[15:0] (softwarized aff1:aff0, DT "reg"). */
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	uint32_t phys = (topology && topology->boot_cpu) ? topology->boot_cpu->phys_id : 0;
++	return (uint64_t)((phys & 0xffu) | ((phys & 0xff00u) << 8));
++}
++
++int divo_gpu_gunyah_irq_attach(uint32_t intid, int edge, void (*handler)(void *), void *context)
++{
++	if (!divo_gunyah_gic_initialized || !gicd_base || !handler ||
++	    intid < 32 || intid >= 1020) return -1;
++	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++)
++		if (divo_gunyah_spi[i].intid == intid) return -2;
++	if (divo_gunyah_spi_used >= GGIRQ_SPI_SLOTS) return -3;
++	uint32_t slot = divo_gunyah_spi_used;
++	divo_gunyah_spi[slot].intid = intid;
++	divo_gunyah_spi[slot].handler = handler;
++	divo_gunyah_spi[slot].context = context;
++	divo_gunyah_spi[slot].enabled = 1;
++	divo_gunyah_spi[slot].count = 0;
++	uint32_t word = (intid / 32u) * 4u, bit = 1u << (intid % 32u);
++	boolean_t previous = ml_set_interrupts_enabled(FALSE);
++	/* Disable, wait for any pending RWP, configure, route to boot CPU. */
++	gicd_write32(0x180u + word, bit);
++	for (int spin = 0; spin < 100000; spin++)
++		if (!(gicd_read32(0x0u) & 0x80000000u)) break;
++	gicd_write32(0x80u + word, gicd_read32(0x80u + word) | bit);
++	gicd_write32(0x400u + intid, 0xa0u);
++	{
++		uint32_t cfg = 0xc00u + (intid / 16u) * 4u;
++		uint32_t shift = (intid % 16u) * 2u + 1u;
++		uint32_t v = gicd_read32(cfg);
++		v = (v & ~(1u << shift)) | ((edge ? 1u : 0u) << shift);
++		gicd_write32(cfg, v);
++	}
++	{
++		uint64_t aff = divo_gunyah_boot_affinity();
++		gicd_write32(0x6000u + 8u * intid, (uint32_t)aff);
++		gicd_write32(0x6004u + 8u * intid, (uint32_t)(aff >> 32));
++	}
++	gicd_write32(0x100u + word, bit);
++	divo_gunyah_gic_barrier(NULL);
++	(void)ml_set_interrupts_enabled(previous);
++	divo_gunyah_spi_used = slot + 1;
++	return 0;
++}
++
++void divo_gpu_gunyah_irq_mask(uint32_t intid, int masked)
++{
++	if (!gicd_base || intid < 32 || intid >= 1020) return;
++	uint32_t word = (intid / 32u) * 4u, bit = 1u << (intid % 32u);
++	boolean_t previous = ml_set_interrupts_enabled(FALSE);
++	gicd_write32((masked ? 0x180u : 0x100u) + word, bit);
++	divo_gunyah_gic_barrier(NULL);
++	(void)ml_set_interrupts_enabled(previous);
++}
++
++uint64_t divo_gpu_gunyah_irq_spi_count(uint32_t intid)
++{
++	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++)
++		if (divo_gunyah_spi[i].intid == intid) return divo_gunyah_spi[i].count;
++	return 0;
++}
++
 +int divo_gpu_gunyah_irq_dispatch(uint32_t intid)
 +{
-+	struct ggirq_io io = divo_gunyah_gic_io();
-+	return ggirq_dispatch(&io, &divo_gunyah_irq_state, intid);
++	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++) {
++		if (divo_gunyah_spi[i].intid == intid && divo_gunyah_spi[i].handler) {
++			divo_gunyah_spi[i].count = divo_gunyah_spi[i].count + 1;
++			divo_gunyah_spi[i].handler(divo_gunyah_spi[i].context);
++			return 1;
++		}
++	}
++	{
++		struct ggirq_io io = divo_gunyah_gic_io();
++		return ggirq_dispatch(&io, &divo_gunyah_irq_state, intid);
++	}
 +}
 +void divo_gpu_gunyah_irq_handler_registered(void)
 +{
@@ -160,7 +240,7 @@
 +#endif
 --- a/osfmk/arm64/sleh.c
 +++ b/osfmk/arm64/sleh.c
-@@ -55,6 +181,9 @@
+@@ -55,6 +55,9 @@
  #include <pexpert/arm/protos.h>
  #include <pexpert/arm64/apple_arm64_regs.h>
  #include <pexpert/arm64/board_config.h>
@@ -170,7 +250,7 @@
  
  #include <vm/vm_page.h>
  #include <vm/pmap.h>
-@@ -1882,7 +2011,7 @@
+@@ -1882,7 +1885,7 @@
  		cpu_signal_handler();
  	} else {
  		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
@@ -181,7 +261,7 @@
  			    cdp->interrupt_nub,
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -33,6 +162,17 @@
+@@ -33,6 +33,17 @@
  #include <arm/cpuid.h>
  #include <arm/cpu_data.h>
  #include <arm/cpu_data_internal.h>
@@ -199,7 +279,7 @@
  #include <arm/caches_internal.h>
  #include <arm/misc_protos.h>
  #include <arm/machdep_call.h>
-@@ -810,6 +950,11 @@
+@@ -810,6 +821,11 @@
  
  	current_state = ml_set_interrupts_enabled(FALSE);
  	cpu_data_ptr = getCpuDatap();

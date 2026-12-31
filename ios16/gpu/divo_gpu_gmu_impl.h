@@ -1421,6 +1421,98 @@ int DivoGPU::gpuHfiClientVm()
     return out;
 }
 
+/* SPI attach + real hardware IRQ proof (armcpu_spi_attach equivalent).
+ * dt_irq: DT "interrupts" spec for the GPU node is <0 300 4> => SPI 300 =>
+ * GIC INTID = 32 + 300 = 332.  We attach INTID 332 as level-triggered, route
+ * it to the boot CPU, program RBBM_INT_0_MASK with the A7XX enable set, then
+ * submit one fenced CP event with the IRQ bit (0x46, 0x31|1<<27|1<<31) and
+ * wait for the handler to run.  The handler runs in sleh_irq before EOI and
+ * clears RBBM_INT_CLEAR_CMD (0x37) only; it never reads RBBM_INT_0_STATUS
+ * (0x201), because a read there can let GX collapse without a KEEPALIVE. */
+volatile uint32_t DivoGPU::spiIrqCount = 0;   /* incremented in the IRQ handler */
+
+static void gpuSpiIrqHandler(void *ctx)
+{
+    DivoGPU *self = (DivoGPU *)ctx;
+    if (self) {
+        /* Clear all RBBM pending bits via the write-only clear command; do
+         * not touch 0x201. */
+        self->gguGxWrite(0x037u, 0xffffffffu);
+        gpuHfiBarrier(NULL);
+    }
+    DivoGPU::spiIrqCount = DivoGPU::spiIrqCount + 1;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+int DivoGPU::gpuHfiSpiIrq()
+{
+    if (!manualMemoryPinned || !cpPrepDone || !devMappingsManaged) {
+        IOLog("DIVO GPU SPIIRQ: rejected reason=not-ready pin=%u cp=%u managed=%u\n",
+            manualMemoryPinned?1u:0u,cpPrepDone?1u:0u,devMappingsManaged?1u:0u);
+        return 1;
+    }
+    const uint32_t gpuIntid = 332u; /* DT <0 300 4> -> SPI 300 -> INTID 332 */
+    const uint32_t a750Mask = 0x33d283c2u;
+    uint32_t *ring = (uint32_t *)devPointer(devPool.allocations[cpRingI].offset);
+    volatile uint32_t *mp = (volatile uint32_t *)devPointer(devPool.allocations[cpMemI].offset);
+    uint32_t mem_iova = GGD_IOVA(devPool.allocations[cpMemI].offset);
+    if (!ring || !mp) return 4;
+    /* Attach SPI 332 to our handler (level-triggered).  One-shot: a second
+     * attach with the same INTID must fail with -2 and leave GICD untouched. */
+    int ar = divo_gpu_gunyah_irq_attach(gpuIntid, 0, gpuSpiIrqHandler, (void *)this);
+    IOLog("DIVO GPU SPIIRQ: attach intid=%u rc=%d\n", gpuIntid, ar);
+    if (ar == -2) {
+        IOLog("DIVO GPU SPIIRQ: already attached (repeat probe); using existing slot\n");
+    } else if (ar != 0) {
+        IOLog("DIVO GPU SPIIRQ: attach failed rc=%d\n", ar);
+        return 5;
+    }
+    /* Program the A7XX enable mask and clear stale pending state. */
+    gguGxWrite(0x037u, 0xffffffffu); gpuHfiBarrier(NULL);
+    uint32_t m0 = gguGxRead(0x038u);
+    gguGxWrite(0x038u, a750Mask); gpuHfiBarrier(NULL);
+    uint32_t m1 = gguGxRead(0x038u);
+    IOLog("DIVO GPU SPIIRQ: mask before=%#x after=%#x expect=%#x\n", m0, m1, a750Mask);
+    if (m1 != a750Mask) { if (m1) gguGxWrite(0x038u, 0u); return 5; }
+    /* Submit a fenced event with the IRQ bit set. */
+    uint32_t beforeCount = __atomic_load_n(&DivoGPU::spiIrqCount, __ATOMIC_SEQ_CST);
+    DivoGPU::spiIrqCount = 0;
+    {
+        uint32_t wp = gguGxRead(0x807u);
+        if (wp >= GGU_CP_RING_BYTES/4u - 10u) { gguGxWrite(0x038u, 0u); return 8; }
+        unsigned at = wp;
+        ring[at++] = gguPm4(0x46u, 4u);
+        ring[at++] = 0x31u | (1u<<27) | (1u<<31);
+        ring[at++] = mem_iova + 4u; ring[at++] = 0u; ring[at++] = 0x22334455u;
+        unsigned wptr = at;
+        if (!gguFlush(ring, GGU_CP_RING_BYTES)) { gguGxWrite(0x038u, 0u); return 6; }
+        gguGxWrite(0x807u, wptr);
+        bool ok = gguCpWaitFence(mp, wptr, 0x22334455u);
+        IOLog("DIVO GPU SPIIRQ: fence done=%d mp1=%u rptr=%u wptr=%u hw_fault=%#x\n",
+            ok?1:0, mp[1], gguGxRead(0x806u), gguGxRead(0x807u), gguGxRead(0x821u));
+        if (!ok) { gguGxWrite(0x038u, 0u); return 9; }
+    }
+    /* Wait for the handler; the interrupt is delivered through sleh_irq. */
+    bool fired = false;
+    for (unsigned i = 0; i < 500; i++) {
+        if (__atomic_load_n(&DivoGPU::spiIrqCount, __ATOMIC_SEQ_CST) > beforeCount) { fired = true; break; }
+        IODelay(100);
+    }
+    uint32_t got = __atomic_load_n(&DivoGPU::spiIrqCount, __ATOMIC_SEQ_CST);
+    uint64_t iface = divo_gpu_gunyah_irq_spi_count(gpuIntid);
+    IOLog("DIVO GPU SPIIRQ: handler fired=%d count=%u iface_count=%llu\n",
+        fired?1:0, got, (unsigned long long)iface);
+    /* Mask the line and restore the RBBM mask to the idle state (0). */
+    divo_gpu_gunyah_irq_mask(gpuIntid, 1);
+    gguGxWrite(0x038u, 0u);
+    uint32_t m2 = gguGxRead(0x038u);
+    IOLog("DIVO GPU SPIIRQ: mask restored=%#x\n", m2);
+    if (m2 != 0u) return 5;
+    if (!fired) { IOLog("DIVO GPU SPIIRQ: result=no-irq (fence retired but SPI handler did not run)\n"); return 10; }
+    IOLog("DIVO GPU SPIIRQ: result=ok SPI %u attached, fence IRQ delivered to sleh handler\n", gpuIntid);
+    return 0;
+}
+
 int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
 {
     (void)a;(void)b;(void)d;

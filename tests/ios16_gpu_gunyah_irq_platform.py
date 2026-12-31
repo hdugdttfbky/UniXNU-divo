@@ -25,7 +25,8 @@ DECLARATIONS = '''#include "divo_gpu_gunyah_irq.h"
 #define HAS_GIC_V3 1
 #define FALSE 0
 typedef int boolean_t;
-typedef struct { unsigned num_cpus; } ml_topology_info_t;
+typedef struct { uint32_t cpu_id, phys_id, cluster_id, die_id; } ml_topology_cpu_t;
+typedef struct { unsigned num_cpus; ml_topology_cpu_t *boot_cpu; } ml_topology_info_t;
 typedef struct { void *interrupt_handler; } cpu_data_t;
 '''
 
@@ -54,12 +55,14 @@ HOST = DECLARATIONS + '''#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 static cpu_data_t BootCpuData, otherCpuData;
-static ml_topology_info_t topology = {1};
+static ml_topology_cpu_t topology_boot = {0, 0, 0, 0};
+static ml_topology_info_t topology = {1, &topology_boot};
 static unsigned irq_enabled = 1, writes, boot_cpu = 1;
-static uint32_t regs[256];
+static uint32_t regs[0x2004];
 static uintptr_t gicd_base = 1;
 static unsigned divo_gunyah_gic_initialized = 1;
 static uint64_t divo_gunyah_gic_bytes = sizeof(regs);
+static unsigned spi_writes, spi_bad_writes;
 static cpu_data_t *getCpuDatap(void) { return boot_cpu ? &BootCpuData : &otherCpuData; }
 static const ml_topology_info_t *ml_get_topology_info(void) { return &topology; }
 static int ml_at_interrupt_context(void) { return 0; }
@@ -76,19 +79,46 @@ static uint32_t gicd_read32(unsigned offset)
 {assert(!irq_enabled && offset < sizeof(regs)); return regs[offset / 4];}
 static void gicd_write32(unsigned offset, uint32_t value)
 {
-    assert(!irq_enabled && offset >= 0x180 && offset < 0x200 && !(offset & 3));
-    assert(value && !(value & (value - 1)));
-    ++writes; regs[(offset - 0x80) / 4] &= ~value;
+    /* Host model accepts the legacy clear-enable path and the SPI attach
+     * writes (IGROUPR 0x80, ISENABLER 0x100, IPRIORITYR 0x400, ICFGR 0xc00,
+     * IROUTER 0x6000). Every write is 4-byte aligned and bounds checked. */
+    assert(!irq_enabled && offset < sizeof(regs));
+    assert(!(offset & 3));
+    if (offset >= 0x180 && offset < 0x200) {
+        assert(value && !(value & (value - 1)));
+        ++writes; regs[(offset - 0x80) / 4] &= ~value;
+    } else if (offset == 0x80 || offset == 0x84 || offset == 0x88 || offset == 0x8c ||
+               offset == 0x90 || offset == 0x94 || offset == 0x98 || offset == 0x9c ||
+               offset == 0x100 || offset == 0x104 || offset == 0x108 || offset == 0x10c ||
+               offset == 0x110 || offset == 0x114 || offset == 0x118 || offset == 0x11c) {
+        ++spi_writes;
+        if (offset >= 0x100) regs[offset / 4] |= value;
+        else regs[offset / 4] = value;
+    } else if ((offset >= 0x400 && offset < 0x480) || (offset >= 0xc00 && offset < 0xc80) ||
+               (offset >= 0x6000 && offset < 0x8000)) {
+        ++spi_writes; regs[offset / 4] = value;
+    } else {
+        ++spi_bad_writes;
+    }
 }
 '''
 
 HOST_TEST = '''
+static unsigned spi_calls, spi_last_ctx, spi2_calls;
+static void *handler_ctx = (void *)0x1234;
+static void spi_handler(void *ctx)
+{ ++spi_calls; spi_last_ctx = (unsigned)(uintptr_t)ctx; }
+static void spi2_handler(void *ctx)
+{ (void)ctx; ++spi2_calls; }
 static void fresh(void)
 {
     /* Synthetic test boot only; native static state has no reset/release API. */
     memset(&divo_gunyah_irq_state, 0, sizeof(divo_gunyah_irq_state));
+    memset(&divo_gunyah_spi, 0, sizeof(divo_gunyah_spi));
+    divo_gunyah_spi_used = 0;
+    spi_calls = spi_last_ctx = spi2_calls = 0;
     memset(regs, 0, sizeof(regs)); regs[1] = 31;
-    irq_enabled = boot_cpu = 1; writes = 0;
+    irq_enabled = boot_cpu = 1; writes = 0; spi_writes = 0; spi_bad_writes = 0;
     BootCpuData.interrupt_handler = NULL;
     divo_gunyah_gic_initialized = 1; topology.num_cpus = 1;
 }
@@ -140,7 +170,36 @@ int main(void)
     assert(!divo_gpu_gunyah_irq_dispatch(78) && !divo_gunyah_irq_state.quarantined);
     assert(divo_gpu_gunyah_irq_dispatch(77) == 1 && !irq_enabled);
     assert(divo_gunyah_irq_state.quarantined);
-    puts("Native Gunyah IRQ glue RAM shim: guarded GIC access, IRQ-state restoration, handler/CPU refusal and retained loss passed");
+
+    /* --- SPI attach (armcpu_spi_attach equivalent) --- */
+    fresh();
+    assert(divo_gpu_gunyah_irq_attach(332, 0, spi_handler, handler_ctx) == 0);
+    assert(divo_gunyah_spi_used == 1 && divo_gunyah_spi[0].intid == 332);
+    assert(!!divo_gunyah_spi[0].handler && divo_gunyah_spi[0].context == handler_ctx);
+    assert(spi_bad_writes == 0);
+    /* Attach is one-shot per INTID and refuses duplicates. */
+    assert(divo_gpu_gunyah_irq_attach(332, 0, spi_handler, handler_ctx) == -2);
+    /* Out-of-range refuses without touching GICD. */
+    unsigned before = spi_writes;
+    assert(divo_gpu_gunyah_irq_attach(31, 0, spi_handler, handler_ctx) == -1);
+    assert(divo_gpu_gunyah_irq_attach(1020, 0, spi_handler, handler_ctx) == -1);
+    assert(spi_writes == before);
+    /* Dispatch calls the handler and increments count; unrelated INTIDs fall through. */
+    irq_enabled = 0;
+    assert(divo_gpu_gunyah_irq_dispatch(332) == 1 && spi_calls == 1 && spi_last_ctx == 0x1234);
+    assert(divo_gpu_gunyah_irq_spi_count(332) == 1);
+    assert(!divo_gpu_gunyah_irq_dispatch(333));
+    assert(spi_calls == 1);
+    /* A second INTID can be attached and dispatched independently. */
+    assert(divo_gpu_gunyah_irq_attach(707, 1, spi2_handler, NULL) == 0);
+    assert(divo_gpu_gunyah_irq_dispatch(707) == 1 && spi2_calls == 1 && spi_calls == 1);
+    /* Mask/unmask writes the right bank bit and clears no other line. */
+    divo_gpu_gunyah_irq_mask(332, 1);
+    assert(regs[(0x180 + 4 * (332 / 32)) / 4] & (1u << (332 % 32)));
+    divo_gpu_gunyah_irq_mask(332, 0);
+    assert(spi_bad_writes == 0);
+
+    puts("Native Gunyah IRQ glue RAM shim: guarded GIC access, IRQ-state restoration, handler/CPU refusal, SPI attach/dispatch and retained loss passed");
     return 0;
 }
 '''

@@ -316,6 +316,10 @@ class DivoGPU : public IOService {
     int gpuHfiCoh();
     int gpuHfiIrq();
     int gpuHfiClientVm();
+    int gpuHfiSpiIrq();
+public:
+    static volatile uint32_t spiIrqCount;
+private:
     /* Persisted CP preparation state: the alloc/map/SQE step runs before GX
      * power-on (see gpuHfiCpPrep), because every syncDevMappings() after GX
      * is active intermittently wedges the device. */
@@ -1231,6 +1235,12 @@ void DivoGPU::hfiCommand(unsigned requests)
             ttbr0Built?1u:0u,devMappingsManaged,cpPrepDone?1u:0u);
         int cv=gpuHfiClientVm();
         IOLog("DIVO GPU HFI: clientvm code=%d\n",cv);
+    }
+    if(requests&GGT_HFI_SPIIRQ) {
+        IOLog("DIVO GPU HFI: spiirq start managed=%u cp=%u\n",
+            devMappingsManaged,cpPrepDone?1u:0u);
+        int sr=gpuHfiSpiIrq();
+        IOLog("DIVO GPU HFI: spiirq code=%d\n",sr);
     }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;

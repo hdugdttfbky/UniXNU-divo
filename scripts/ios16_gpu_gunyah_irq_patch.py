@@ -117,10 +117,93 @@ int divo_gpu_gunyah_irq_guard_end(const void *owner, uint64_t epoch,
 	(void)ml_set_interrupts_enabled(saved == 1);
 	return valid;
 }
+/* ---- SPI handler table (equivalent of ArmCpu armcpu_spi_attach) --------- *
+ * Each slot owns one GICv3 SPI: group 1 NS, priority 0xa0, level or edge
+ * trigger per the caller, routed to the boot CPU. The handler runs in
+ * sleh_irq before the end-of-interrupt write and must quiesce its own source. This
+ * table is consulted before the legacy GICD polling lease so reserved polling
+ * INTIDs keep their old behaviour. */
+static struct ggirq_spi divo_gunyah_spi[GGIRQ_SPI_SLOTS];
+static uint32_t divo_gunyah_spi_used;
+
+static uint64_t divo_gunyah_boot_affinity(void)
+{
+	/* boot_cpu->phys_id is MPIDR[15:0] (softwarized aff1:aff0, DT "reg"). */
+	const ml_topology_info_t *topology = ml_get_topology_info();
+	uint32_t phys = (topology && topology->boot_cpu) ? topology->boot_cpu->phys_id : 0;
+	return (uint64_t)((phys & 0xffu) | ((phys & 0xff00u) << 8));
+}
+
+int divo_gpu_gunyah_irq_attach(uint32_t intid, int edge, void (*handler)(void *), void *context)
+{
+	if (!divo_gunyah_gic_initialized || !gicd_base || !handler ||
+	    intid < 32 || intid >= 1020) return -1;
+	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++)
+		if (divo_gunyah_spi[i].intid == intid) return -2;
+	if (divo_gunyah_spi_used >= GGIRQ_SPI_SLOTS) return -3;
+	uint32_t slot = divo_gunyah_spi_used;
+	divo_gunyah_spi[slot].intid = intid;
+	divo_gunyah_spi[slot].handler = handler;
+	divo_gunyah_spi[slot].context = context;
+	divo_gunyah_spi[slot].enabled = 1;
+	divo_gunyah_spi[slot].count = 0;
+	uint32_t word = (intid / 32u) * 4u, bit = 1u << (intid % 32u);
+	boolean_t previous = ml_set_interrupts_enabled(FALSE);
+	/* Disable, wait for any pending RWP, configure, route to boot CPU. */
+	gicd_write32(0x180u + word, bit);
+	for (int spin = 0; spin < 100000; spin++)
+		if (!(gicd_read32(0x0u) & 0x80000000u)) break;
+	gicd_write32(0x80u + word, gicd_read32(0x80u + word) | bit);
+	gicd_write32(0x400u + intid, 0xa0u);
+	{
+		uint32_t cfg = 0xc00u + (intid / 16u) * 4u;
+		uint32_t shift = (intid % 16u) * 2u + 1u;
+		uint32_t v = gicd_read32(cfg);
+		v = (v & ~(1u << shift)) | ((edge ? 1u : 0u) << shift);
+		gicd_write32(cfg, v);
+	}
+	{
+		uint64_t aff = divo_gunyah_boot_affinity();
+		gicd_write32(0x6000u + 8u * intid, (uint32_t)aff);
+		gicd_write32(0x6004u + 8u * intid, (uint32_t)(aff >> 32));
+	}
+	gicd_write32(0x100u + word, bit);
+	divo_gunyah_gic_barrier(NULL);
+	(void)ml_set_interrupts_enabled(previous);
+	divo_gunyah_spi_used = slot + 1;
+	return 0;
+}
+
+void divo_gpu_gunyah_irq_mask(uint32_t intid, int masked)
+{
+	if (!gicd_base || intid < 32 || intid >= 1020) return;
+	uint32_t word = (intid / 32u) * 4u, bit = 1u << (intid % 32u);
+	boolean_t previous = ml_set_interrupts_enabled(FALSE);
+	gicd_write32((masked ? 0x180u : 0x100u) + word, bit);
+	divo_gunyah_gic_barrier(NULL);
+	(void)ml_set_interrupts_enabled(previous);
+}
+
+uint64_t divo_gpu_gunyah_irq_spi_count(uint32_t intid)
+{
+	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++)
+		if (divo_gunyah_spi[i].intid == intid) return divo_gunyah_spi[i].count;
+	return 0;
+}
+
 int divo_gpu_gunyah_irq_dispatch(uint32_t intid)
 {
-	struct ggirq_io io = divo_gunyah_gic_io();
-	return ggirq_dispatch(&io, &divo_gunyah_irq_state, intid);
+	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++) {
+		if (divo_gunyah_spi[i].intid == intid && divo_gunyah_spi[i].handler) {
+			divo_gunyah_spi[i].count = divo_gunyah_spi[i].count + 1;
+			divo_gunyah_spi[i].handler(divo_gunyah_spi[i].context);
+			return 1;
+		}
+	}
+	{
+		struct ggirq_io io = divo_gunyah_gic_io();
+		return ggirq_dispatch(&io, &divo_gunyah_irq_state, intid);
+	}
 }
 void divo_gpu_gunyah_irq_handler_registered(void)
 {

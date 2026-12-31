@@ -37,6 +37,7 @@ static void PE_parse_boot_argn(const char *,int *v,size_t){*v=1;}
 #include <thread>
 #include <vector>
 #include "divo_gpu_terminal.h"
+#include "divo_gpu_gunyah_irq.h"
 #include "divo_gpu_power.h"
 #include "divo_platform_power.h"
 #include "divo_gpu_hfi.h"
@@ -222,6 +223,8 @@ public:
     int gpuHfiCoh(){return 1;} /* CP cache-copy absent */
     int gpuHfiIrq(){return 1;} /* CP fence IRQ route absent */
     int gpuHfiClientVm(){return 1;} /* per-client VM table absent */
+    int gpuHfiSpiIrq(){return 1;} /* SPI attach + IRQ path absent */
+    static volatile uint32_t spiIrqCount;
     bool ttbr0Built=false;
     void *ttbr0Table=nullptr;
     uint64_t ttbr0Root=0;

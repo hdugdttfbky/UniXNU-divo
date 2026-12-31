@@ -12,7 +12,16 @@ enum { GGIRQ_OK=0,GGIRQ_ARGUMENT=1,GGIRQ_USED=2,GGIRQ_CONFLICT=3,
     GGIRQ_ACTIVE=4,GGIRQ_TIMEOUT=5,GGIRQ_HARDWARE=6,GGIRQ_QUARANTINED=7,
     GGIRQ_POLLS=4096,GGIRQ_TIMEOUT_US=10000,GGIRQ_REG_BYTES=0x380,
     GGIRQ_CTLR=0,GGIRQ_TYPER=4,GGIRQ_ENABLE=0x100,GGIRQ_DISABLE=0x180,
-    GGIRQ_PENDING=0x200,GGIRQ_ACTIVE_BITS=0x300 };
+    GGIRQ_PENDING=0x200,GGIRQ_ACTIVE_BITS=0x300,
+    /* SPI handler table: a few shared peripheral interrupts can each carry
+     * one native handler (armcpu_spi_attach equivalent). */
+    GGIRQ_SPI_SLOTS=8 };
+struct ggirq_spi {
+    uint32_t intid, enabled;
+    void (*handler)(void *);
+    void *context;
+    uint64_t count;
+};
 struct ggirq_io {
     void *cookie;size_t bytes;
     uint32_t (*read32)(void *,unsigned);
@@ -143,6 +152,12 @@ int divo_gpu_gunyah_irq_guard_end(const void *,uint64_t,uint32_t,uint32_t,unsign
 int divo_gpu_gunyah_irq_dispatch(uint32_t);
 void divo_gpu_gunyah_irq_handler_registered(void);
 void divo_gpu_gunyah_irq_controller_changed(void);
+/* Native SPI attach: configure one SPI (group 1, priority 0xa0, level/edge
+ * per edge, routed to the boot CPU) and record its handler. The handler runs
+ * in primary IRQ context before the EOI and must clear its own source. */
+int divo_gpu_gunyah_irq_attach(uint32_t intid,int edge,void (*handler)(void *),void *context);
+void divo_gpu_gunyah_irq_mask(uint32_t intid,int masked);
+uint64_t divo_gpu_gunyah_irq_spi_count(uint32_t intid);
 #ifdef __cplusplus
 }
 #endif
