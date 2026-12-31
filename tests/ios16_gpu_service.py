@@ -222,6 +222,9 @@ public:
     int gpuHfiCoh(){return 1;} /* CP cache-copy absent */
     int gpuHfiIrq(){return 1;} /* CP fence IRQ route absent */
     int gpuHfiClientVm(){return 1;} /* per-client VM table absent */
+    bool ttbr0Built=false;
+    IOBufferMemoryDescriptor *ttbr0Table=nullptr;
+    uint64_t ttbr0Root=0;
     bool zapAuthenticated=false;
     bool cpPrepDone=false;
     unsigned cpRingI=0, cpMemI=0, cpScratchI=0, cpListI=0;
