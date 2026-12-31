@@ -27,7 +27,9 @@ def gpu_patch(out, root):
              '+    "     \'IOMatchCategory\' = DivoGPU;"\n'
              '+    "   },"\n'
              '     "   {"\n')
-    names = ['DivoGPU.cpp', 'divo_gpu_fence_native.c', *units, *[p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.h'))]]
+    names = ['DivoGPU.cpp', 'divo_gpu_fence_native.c', *units,
+             *[p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.h'))],
+             *[p.name for p in sorted((root/'ios16/gpu').glob('divo_gpu_*.inc'))]]
     sources = {name: source_path(root, name).read_text() for name in names}
     sources["divo_gpu_gunyah_report.h"] = (root/"uefi-overlay/Platforms/OnePlus/divoPkg/Drivers/DivoInitrdDxe/GpuGunyahReport.h").read_text()
     for path in sorted((root/'ios16/vendor/ArmSmmu4K').glob('*')):
