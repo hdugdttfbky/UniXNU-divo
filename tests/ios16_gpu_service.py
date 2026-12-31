@@ -221,6 +221,7 @@ public:
     int gpuHfiTtbr0(){return 1;} /* SMMU table switch absent */
     int gpuHfiCoh(){return 1;} /* CP cache-copy absent */
     int gpuHfiIrq(){return 1;} /* CP fence IRQ route absent */
+    int gpuHfiClientVm(){return 1;} /* per-client VM table absent */
     bool zapAuthenticated=false;
     bool cpPrepDone=false;
     unsigned cpRingI=0, cpMemI=0, cpScratchI=0, cpListI=0;

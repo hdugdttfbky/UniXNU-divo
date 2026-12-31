@@ -59,6 +59,7 @@ struct DivoGPU {
     bool devMappingsManaged, platformPoisoned;
     uint8_t *devPointer(uint32_t);
     struct ggd_pool devPool;
+    IOBufferMemoryDescriptor *devMemory[GGD_CHUNKS];
     int mapDevAllocation(unsigned, bool clearOnly=false);
     int mapDevAllocations(const unsigned *, unsigned);
     int premapDevPool();
@@ -143,6 +144,7 @@ struct DivoGPU {
     int gpuHfiTtbr0();
     int gpuHfiCoh();
     int gpuHfiIrq();
+    int gpuHfiClientVm();
     IOBufferMemoryDescriptor *ttbr0Table;
     uint64_t ttbr0Root;
     bool ttbr0Built;

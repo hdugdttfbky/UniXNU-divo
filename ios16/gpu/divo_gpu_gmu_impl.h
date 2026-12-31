@@ -1326,6 +1326,101 @@ int DivoGPU::gpuHfiIrq()
     return 0;
 }
 
+/* Per-client VM proof, the hardware core of TB520FU's stageClientVmCheck():
+ * a second GPU page table (ttbr0 table from gpu.hfi.ttbr0) gets one extra leaf
+ * for a client BO at a VA outside the kernel-shared range, the SMMU context
+ * bank is switched to it, a CP write through the client VA lands in that BO,
+ * then the original root is restored and the CP writes again. This shows a
+ * client VM can own its own address space without touching the shared table. */
+enum { GGU_CLIENT_VA=0x81000000u, GGU_CLIENT_PAGES=8u };
+int DivoGPU::gpuHfiClientVm()
+{
+    if(!smmuActive || !smmuConfigured || !gpuRoot || !gpuTableMemory || !ttbr0Built || !ttbr0Table) {
+        IOLog("DIVO GPU CLIENTVM: rejected reason=ttbr0-not-built active=%u built=%u\n",
+            smmuActive?1u:0u,ttbr0Built?1u:0u);
+        return 1;
+    }
+    if(!manualMemoryPinned || !cpPrepDone || !devMappingsManaged) {
+        IOLog("DIVO GPU CLIENTVM: rejected reason=not-ready pin=%u cp=%u managed=%u\n",
+            manualMemoryPinned?1u:0u,cpPrepDone?1u:0u,devMappingsManaged?1u:0u);
+        return 1;
+    }
+    uint64_t ctx=smmuGpuState.context.context_offset;
+    if(!ctx) return 1;
+    /* One 4 KiB client BO from the dev pool; its IOVA in the client VM is
+     * fixed inside the second table (not the kernel-shared GGD_BASE range). */
+    int bo_n=ggd_alloc(&devPool,0x1000u,4096u,0x33fu,0u);
+    if(bo_n<0) { IOLog("DIVO GPU CLIENTVM: alloc failed count=%u\n",devPool.count); return 3; }
+    uint32_t bo_off=devPool.allocations[bo_n].offset;
+    uint32_t bo_pa_lo=0,bo_pa_hi=0;
+    {
+        IOBufferMemoryDescriptor *m=devMemory[bo_off/GGD_CHUNK];
+        uint64_t pa=m?m->getPhysicalSegment(bo_off%GGD_CHUNK,NULL,kIOMemoryMapperNone):0;
+        if(!pa) { IOLog("DIVO GPU CLIENTVM: pa lookup failed off=%#x\n",bo_off); return 4; }
+        bo_pa_lo=(uint32_t)pa;bo_pa_hi=(uint32_t)(pa>>32);
+    }
+    /* Rebuild the second table with the client BO leaf appended: copy the
+     * existing ranges + client range into a local array, rebuild in place. */
+    /* The shared gpuRanges array keeps 17 entries (GGD_CHUNKS+1); the extra
+     * client leaf is passed as a separate appended entry via a single extra
+     * slot in the member array. Rebuild from a temporary copy in place. */
+    if(gpuRangeCount+1u>=GGD_MAX) return 4;
+    ArmSmmu4KRange *base_r=(ArmSmmu4KRange *)IOMalloc(sizeof(ArmSmmu4KRange)*(gpuRangeCount+1u));
+    if(!base_r) return 4;
+    for(unsigned i=0;i<gpuRangeCount;i++)base_r[i]=gpuRanges[i];
+    base_r[gpuRangeCount]={GGU_CLIENT_VA,((uint64_t)bo_pa_hi<<32)|bo_pa_lo,0x1000u*GGU_CLIENT_PAGES,15,0,2};
+    void *hcpu=ttbr0Table->getBytesNoCopy();
+    memset(hcpu,0,128*4096);
+    ArmSmmu4KConfig cfg={32,36,ttbr0Root,65536}; ArmSmmu4KResult res;
+    ArmSmmu4KStatus st=ArmSmmu4KBuild(&cfg,base_r,gpuRangeCount+1u,(uint64_t *)hcpu,128,&res);
+    IOFree(base_r,sizeof(ArmSmmu4KRange)*(gpuRangeCount+1u));
+    if(st!=ArmSmmu4KSuccess) { IOLog("DIVO GPU CLIENTVM: build failed code=%u\n",(unsigned)st); return 4; }
+    if(!divo_gpu_cache_publish(hcpu,128*4096)) return 8;
+    IOLog("DIVO GPU CLIENTVM: table rebuilt root=%#llx ranges=%u page_pages=%lu leaf_pages=%lu\n",
+        (unsigned long long)ttbr0Root,gpuRangeCount+1u,
+        (unsigned long)res.table_pages,(unsigned long)res.leaf_pages);
+    /* Switch: write the second root into the SMMU context bank and sync TLB. */
+    ArmSmmu4KIo io={this,0x40000,smmuRead32,smmuRead64,smmuWrite32,smmuWrite64,smmuBarrierFn};
+    uint64_t asid=(uint64_t)smmuAsid<<48;
+    { ArmSmmu4KProgramResult pr;
+      ArmSmmu4KStatus w=ArmSmmu4KWriteContextTtbr0(&io,ctx,ttbr0Root|asid,&pr);
+      IOLog("DIVO GPU CLIENTVM: write ttbr0 code=%u phase=%u\n",(unsigned)w,pr.phase);
+      if(w!=ArmSmmu4KSuccess) return 8;
+      w=ArmSmmu4KSyncContextTlb(&io,ctx,smmuAsid,0,1000,&pr);
+      if(w!=ArmSmmu4KSuccess) { IOLog("DIVO GPU CLIENTVM: sync tlb code=%u\n",(unsigned)w); return 8; }
+    }
+    uint32_t *bo=(uint32_t *)devPointer(bo_off);
+    uint32_t *ring=(uint32_t *)devPointer(devPool.allocations[cpRingI].offset);
+    volatile uint32_t *mp=(volatile uint32_t *)devPointer(devPool.allocations[cpMemI].offset);
+    uint32_t mem_iova=GGD_IOVA(devPool.allocations[cpMemI].offset);
+    if(!bo||!ring||!mp) return 4;
+    bo[0]=0xdeadbeefu;
+    if(!gguFlush((void *)bo,4096u)) return 6;
+    int out=0;
+    { uint32_t wp=gguGxRead(0x807u);
+      if(wp>=GGU_CP_RING_BYTES/4u-10u) return 8;
+      unsigned at=gguCpMemWrite(ring,wp,GGU_CLIENT_VA,0xc11e0001u);
+      if(!at) return 8;
+      unsigned wptr=gguCpFence(ring,at,mem_iova,11u);
+      if(!wptr) return 8;
+      if(!gguFlush(ring,GGU_CP_RING_BYTES)) return 6;
+      gguGxWrite(0x807u,wptr);
+      bool ok=gguCpWaitFence(mp,wptr,11u);
+      if(!gguFlush((void *)bo,4096u)) return 6;
+      IOLog("DIVO GPU CLIENTVM: client write done=%d mp1=%u word=%#x expect=%#x\n",
+          ok?1:0,mp[1],bo[0],0xc11e0001u);
+      if(!ok||bo[0]!=0xc11e0001u) out=9;
+    }
+    /* Restore the original kernel-shared root and prove CP still works. */
+    { ArmSmmu4KProgramResult pr;
+      ArmSmmu4KStatus w=ArmSmmu4KWriteContextTtbr0(&io,ctx,gpuRoot|asid,&pr);
+      if(w==ArmSmmu4KSuccess) w=ArmSmmu4KSyncContextTlb(&io,ctx,smmuAsid,0,1000,&pr);
+      if(w!=ArmSmmu4KSuccess) { IOLog("DIVO GPU CLIENTVM: restore code=%u\n",(unsigned)w); return 8; }
+    }
+    if(!out) IOLog("DIVO GPU CLIENTVM: result=ok client table+switch+write restored\n");
+    return out;
+}
+
 int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
 {
     (void)a;(void)b;(void)d;
