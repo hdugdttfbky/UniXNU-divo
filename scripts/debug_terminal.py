@@ -27,6 +27,7 @@ DEVICE_COMMANDS = ('help', 'ping', 'status', 'replay', 'sample', 'features',
                    'gpu.gmu.load','gpu.gmu.start','gpu.gmu.status','gpu.hfi.door','gpu.clk','gpu.stack','gpu.share',
                    'gpu.hfi.tables','gpu.hfi.core','gpu.hfi.startcmd','gpu.hfi.gx','gpu.hfi.cp','gpu.hfi.gxend',
                    'gpu.hfi.zap','gpu.hfi.ttbr0','gpu.hfi.coh','gpu.hfi.irq','gpu.hfi.clientvm','gpu.hfi.spiirq',
+                   'gpu.hfi.publish',
                    'screen.start','screen.stop','screen.snapshot',
                    'input.status','input.release','input.keepalive')
 TOPICS = {

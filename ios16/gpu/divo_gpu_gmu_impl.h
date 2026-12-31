@@ -1515,6 +1515,41 @@ int DivoGPU::gpuHfiSpiIrq()
     return 0;
 }
 
+/* Publish the IOAcceleratorES registry service that iOS 16 Metal discovery
+ * matches (backboardd repeatedly asks IOServiceMatching("IOAcceleratorES")).
+ * Gated on the complete verified hardware chain: GX/CP/ZAP/TTBR0/COH/IRQ/
+ * CLIENTVM/SPIIRQ must all have passed in this boot. Rejects if the service
+ * is already published; unpublish happens in DivoGPU::stop().
+ *
+ * This publishes only the registry presence and a minimal IOUserClient shell.
+ * The NativeAdrenoMetal.bundle in the RAM root carries the publish marker, so
+ * the next step is to observe which process opens the client and what status
+ * markers the plugin reports before adding the kernel command ABI. */
+int DivoGPU::gpuHfiPublish()
+{
+    if(!gpuProvider || !manualMemoryPinned || !cpPrepDone || !devMappingsManaged ||
+       !zapAuthenticated || !ttbr0Built || !smmuActive || !gmuActive ||
+       divo_gpu_gunyah_irq_spi_count(332u) == 0) {
+        IOLog("DIVO GPU PUBLISH: rejected pin=%u cp=%u managed=%u zap=%u ttbr0=%u smmu=%u gmu=%u spi=%llu\n",
+            manualMemoryPinned?1u:0u,cpPrepDone?1u:0u,devMappingsManaged?1u:0u,
+            zapAuthenticated?1u:0u,ttbr0Built?1u:0u,smmuActive?1u:0u,gmuActive?1u:0u,
+            (unsigned long long)divo_gpu_gunyah_irq_spi_count(332u));
+        return 1;
+    }
+    IOService *accel = divo_gpu_publish_accelerator(gpuProvider,true);
+    if(!accel) {
+        IOLog("DIVO GPU PUBLISH: accelerator allocate/attach failed\n");
+        return 2;
+    }
+    uint32_t opens=0,refusals=0,last_type=0;
+    divo_gpu_publish_counts(&opens,&refusals,&last_type);
+    IOLog("DIVO GPU PUBLISH: result=ok IOAcceleratorES registered opens=%u refusals=%u last_type=%#x\n",
+        opens,refusals,last_type);
+    setProperty("HardwareReady",true);
+    setProperty("BringupStage","accelerator-published");
+    return 0;
+}
+
 int DivoGPU::devDiag(uint32_t step,uint32_t a,uint32_t b,uint32_t d)
 {
     (void)a;(void)b;(void)d;

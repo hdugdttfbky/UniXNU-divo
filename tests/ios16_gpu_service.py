@@ -76,6 +76,7 @@ using wait_result_t=int;
 static void *current_thread(){return nullptr;}
 static void thread_terminate(void *){}
 struct IOService {void stop(IOService *){}};
+extern "C" IOService *divo_gpu_publish_accelerator(IOService *, bool){return nullptr;}
 static struct gg_terminal_mailbox gpuTerminal;
 /* Share fixtures: an aligned control page, a live owner snapshot (5/9) and a
  * channel that reports itself as this epoch's exclusive owner. */
@@ -224,6 +225,8 @@ public:
     int gpuHfiIrq(){return 1;} /* CP fence IRQ route absent */
     int gpuHfiClientVm(){return 1;} /* per-client VM table absent */
     int gpuHfiSpiIrq(){return 1;} /* SPI attach + IRQ path absent */
+    int gpuHfiPublish(){return 1;} /* accelerator publish absent */
+    IOService *gpuProvider=NULL;
     static volatile uint32_t spiIrqCount;
     static void spiIrqHandler(void *){}
     bool ttbr0Built=false;

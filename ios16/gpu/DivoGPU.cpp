@@ -50,6 +50,7 @@ extern "C" { extern unsigned long gPhysBase, gPhysSize, gVirtBase;
 #include "divo_gpu_hfi_pump.h"
 #include "divo_gpu_stack.h"
 #include "divo_gpu_share_runtime.h"
+#include "divo_gpu_publish.h"
 #include "../vendor/ArmSmmu4K/ArmSmmu4K.h"
 
 static struct gg_terminal_mailbox gpuTerminal;
@@ -98,6 +99,7 @@ class DivoGPU : public IOService {
     OSDeclareDefaultStructors(DivoGPU)
     struct ggr_report bootGunyah;
     bool bootGunyahCaptured;
+    IOService *gpuProvider=NULL;
     void readGunyahHandoff();
     struct ggown_state *gunyahOwner=nullptr;
     thread_t gunyahWorker=nullptr;
@@ -317,6 +319,7 @@ class DivoGPU : public IOService {
     int gpuHfiIrq();
     int gpuHfiClientVm();
     int gpuHfiSpiIrq();
+    int gpuHfiPublish();
 public:
     static volatile uint32_t spiIrqCount;
     static void spiIrqHandler(void *ctx);
@@ -734,6 +737,7 @@ bool DivoGPU::start(IOService *provider)
     bool board=model && model->getLength()==sizeof(expected) && !memcmp(model->getBytesNoCopy(),expected,sizeof(expected));
     root->release();
     if (!board || !IOService::start(provider)) return false;
+    gpuProvider=provider;
     if(!gg_terminal_open(&gpuTerminal)){IOService::stop(provider);return false;}
     terminalOwner=true;__atomic_store_n(&devState,0u,__ATOMIC_RELEASE);mode=(unsigned)requested;
     __atomic_store_n(&gpuTerminal.mode,mode,__ATOMIC_RELEASE);
@@ -1243,6 +1247,11 @@ void DivoGPU::hfiCommand(unsigned requests)
         int sr=gpuHfiSpiIrq();
         IOLog("DIVO GPU HFI: spiirq code=%d\n",sr);
     }
+    if(requests&GGT_HFI_PUBLISH) {
+        IOLog("DIVO GPU HFI: publish start\n");
+        int pr=gpuHfiPublish();
+        IOLog("DIVO GPU HFI: publish code=%d\n",pr);
+    }
     if(requests&GGT_HFI_POLL) {
         uint32_t msg[256];unsigned n=0;
         for(unsigned q=1;q<=2;++q)for(unsigned packet=0;packet<8;++packet) {
@@ -1427,6 +1436,7 @@ void DivoGPU::stop(IOService *provider)
             hfiPump.quarantined,hfiAllocPool.pool?hfiAllocPool.pool->count:0,hfiAllocPool.published);
     /* Read-only stages only: unwinding them confirms nothing about hardware. */
     if(stackReady)(void)ggsk_retreat(&stackState);
+    (void)divo_gpu_publish_accelerator(gpuProvider,false);
     smmuStop();
     releaseResources();
     if(terminalOwner) {
