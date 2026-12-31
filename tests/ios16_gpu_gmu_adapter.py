@@ -148,6 +148,7 @@ struct DivoGPU {
     int gpuHfiClientVm();
     int gpuHfiSpiIrq();
     static volatile uint32_t spiIrqCount;
+    static void spiIrqHandler(void *ctx);
     IOBufferMemoryDescriptor *ttbr0Table;
     uint64_t ttbr0Root;
     bool ttbr0Built;

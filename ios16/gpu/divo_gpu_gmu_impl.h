@@ -1431,7 +1431,9 @@ int DivoGPU::gpuHfiClientVm()
  * (0x201), because a read there can let GX collapse without a KEEPALIVE. */
 volatile uint32_t DivoGPU::spiIrqCount = 0;   /* incremented in the IRQ handler */
 
-static void gpuSpiIrqHandler(void *ctx)
+/* Static member (not a free function) so it can call the private GX write
+ * helper from primary IRQ context; it must not sleep or log there. */
+void DivoGPU::spiIrqHandler(void *ctx)
 {
     DivoGPU *self = (DivoGPU *)ctx;
     if (self) {
@@ -1459,7 +1461,7 @@ int DivoGPU::gpuHfiSpiIrq()
     if (!ring || !mp) return 4;
     /* Attach SPI 332 to our handler (level-triggered).  One-shot: a second
      * attach with the same INTID must fail with -2 and leave GICD untouched. */
-    int ar = divo_gpu_gunyah_irq_attach(gpuIntid, 0, gpuSpiIrqHandler, (void *)this);
+    int ar = divo_gpu_gunyah_irq_attach(gpuIntid, 0, DivoGPU::spiIrqHandler, (void *)this);
     IOLog("DIVO GPU SPIIRQ: attach intid=%u rc=%d\n", gpuIntid, ar);
     if (ar == -2) {
         IOLog("DIVO GPU SPIIRQ: already attached (repeat probe); using existing slot\n");

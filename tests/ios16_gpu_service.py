@@ -225,6 +225,7 @@ public:
     int gpuHfiClientVm(){return 1;} /* per-client VM table absent */
     int gpuHfiSpiIrq(){return 1;} /* SPI attach + IRQ path absent */
     static volatile uint32_t spiIrqCount;
+    static void spiIrqHandler(void *){}
     bool ttbr0Built=false;
     void *ttbr0Table=nullptr;
     uint64_t ttbr0Root=0;

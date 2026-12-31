@@ -319,6 +319,7 @@ class DivoGPU : public IOService {
     int gpuHfiSpiIrq();
 public:
     static volatile uint32_t spiIrqCount;
+    static void spiIrqHandler(void *ctx);
 private:
     /* Persisted CP preparation state: the alloc/map/SQE step runs before GX
      * power-on (see gpuHfiCpPrep), because every syncDevMappings() after GX
