@@ -26,6 +26,13 @@ public:
 
 OSDefineMetaClassAndStructors(DivoAcceleratorES, IOService)
 
+/* IOUserClient declares private/abstract structors; instantiate a minimal
+ * concrete subclass for the counting-only open shell. */
+class DivoAcceleratorClient : public IOUserClient {
+    OSDeclareDefaultStructors(DivoAcceleratorClient)
+};
+OSDefineMetaClassAndStructors(DivoAcceleratorClient, IOUserClient)
+
 static volatile uint32_t divoAccelOpens, divoAccelRefusals;
 static volatile uint32_t divoAccelLastType;
 
@@ -46,7 +53,7 @@ IOReturn DivoAcceleratorES::newUserClient(task_t owningTask, void *securityID,
     /* No user client binary protocol is published yet: accept the open only
      * through a minimal IOUserClient shell so Metal discovery can reach
      * initWithAcceleratorPort: and report its status in the boot log. */
-    IOUserClient *client = new IOUserClient;
+    DivoAcceleratorClient *client = new DivoAcceleratorClient;
     if (!client || !client->initWithTask(owningTask, securityID, type, properties)) {
         if (client) client->release();
         divoAccelRefusals = divoAccelRefusals + 1;
