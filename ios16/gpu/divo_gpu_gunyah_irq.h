@@ -156,7 +156,8 @@ void divo_gpu_gunyah_irq_controller_changed(void);
  * per edge, routed to the boot CPU) and record its handler. The handler runs
  * in primary IRQ context before the EOI and must clear its own source. */
 int divo_gpu_gunyah_irq_attach(uint32_t intid,int edge,void (*handler)(void *),void *context);
-void divo_gpu_gunyah_irq_mask(uint32_t intid,int masked);
+int divo_gpu_gunyah_irq_share(uint32_t intid,void (*handler)(void *),void *context);
+int divo_gpu_gunyah_irq_mask(uint32_t intid,int masked);
 uint64_t divo_gpu_gunyah_irq_spi_count(uint32_t intid);
 #ifdef __cplusplus
 }

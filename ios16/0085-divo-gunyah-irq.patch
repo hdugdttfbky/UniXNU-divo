@@ -43,7 +43,7 @@
  #else
  	// Enable the forwarding of the vtimer interrupt
  	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
-@@ -248,3 +263,200 @@
+@@ -248,3 +263,272 @@
  {
  }
  #endif
@@ -143,6 +143,10 @@
 + * INTIDs keep their old behaviour. */
 +static struct ggirq_spi divo_gunyah_spi[GGIRQ_SPI_SLOTS];
 +static uint32_t divo_gunyah_spi_used;
++/* Bitmask of INTIDs that have a registered native SPI handler, indexed by
++ * (intid - 32). Bounds the table to 1024 SPIs (32..1019) and lets mask()
++ * refuse to touch an unattached line in IRQ context without a linear scan. */
++static uint32_t divo_gunyah_spi_routes[32];
 +
 +static uint64_t divo_gunyah_boot_affinity(void)
 +{
@@ -152,64 +156,118 @@
 +	return (uint64_t)((phys & 0xffu) | ((phys & 0xff00u) << 8));
 +}
 +
-+int divo_gpu_gunyah_irq_attach(uint32_t intid, int edge, void (*handler)(void *), void *context)
++static int divo_gunyah_spi_configure(uint32_t intid, int edge,
++    void (*handler)(void *), void *context, uint32_t *readback, uint64_t *router)
 +{
 +	if (!divo_gunyah_gic_initialized || !gicd_base || !handler ||
 +	    intid < 32 || intid >= 1020) return -1;
-+	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++)
-+		if (divo_gunyah_spi[i].intid == intid) return -2;
-+	if (divo_gunyah_spi_used >= GGIRQ_SPI_SLOTS) return -3;
-+	uint32_t slot = divo_gunyah_spi_used;
-+	divo_gunyah_spi[slot].intid = intid;
-+	divo_gunyah_spi[slot].handler = handler;
-+	divo_gunyah_spi[slot].context = context;
-+	divo_gunyah_spi[slot].enabled = 1;
-+	divo_gunyah_spi[slot].count = 0;
-+	uint32_t word = (intid / 32u) * 4u, bit = 1u << (intid % 32u);
 +	boolean_t previous = ml_set_interrupts_enabled(FALSE);
++	uint32_t supported = 32u * ((gicd_read32(0x4u) & 31u) + 1u);
++	if (intid >= supported) {
++		(void)ml_set_interrupts_enabled(previous); return -4;
++	}
++	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++)
++		if (divo_gunyah_spi[i].intid == intid) {
++			(void)ml_set_interrupts_enabled(previous); return -2;
++		}
++	if (divo_gunyah_spi_used >= GGIRQ_SPI_SLOTS) {
++		(void)ml_set_interrupts_enabled(previous); return -3;
++	}
++	uint32_t slot = divo_gunyah_spi_used;
++	uint32_t word = (intid / 32u) * 4u, bit = 1u << (intid % 32u);
 +	/* Disable, wait for any pending RWP, configure, route to boot CPU. */
 +	gicd_write32(0x180u + word, bit);
 +	for (int spin = 0; spin < 100000; spin++)
 +		if (!(gicd_read32(0x0u) & 0x80000000u)) break;
 +	gicd_write32(0x80u + word, gicd_read32(0x80u + word) | bit);
-+	{ /* IPRIORITYR is byte-per-INTID: RMW the aligned 32-bit word. */
-+		uint32_t pw = 0x400u + (intid & ~3u);
-+		uint32_t sh = (intid & 3u) * 8u;
-+		uint32_t pv = gicd_read32(pw);
-+		pv = (pv & ~(0xffu << sh)) | (0xa0u << sh);
-+		gicd_write32(pw, pv);
-+	}
-+	{
-+		uint32_t cfg = 0xc00u + (intid / 16u) * 4u;
-+		uint32_t shift = (intid % 16u) * 2u + 1u;
-+		uint32_t v = gicd_read32(cfg);
-+		v = (v & ~(1u << shift)) | ((edge ? 1u : 0u) << shift);
-+		gicd_write32(cfg, v);
-+	}
-+	{
-+		uint64_t aff = divo_gunyah_boot_affinity();
-+		gicd_write32(0x6000u + 8u * intid, (uint32_t)aff);
-+		gicd_write32(0x6004u + 8u * intid, (uint32_t)(aff >> 32));
-+	}
++	uint32_t pw = 0x400u + (intid & ~3u), sh = (intid & 3u) * 8u;
++	uint32_t pv = gicd_read32(pw);
++	pv = (pv & ~(0xffu << sh)) | (0xa0u << sh);
++	gicd_write32(pw, pv);
++	uint32_t cfg = 0xc00u + (intid / 16u) * 4u;
++	uint32_t shift = (intid % 16u) * 2u + 1u;
++	uint32_t v = gicd_read32(cfg);
++	v = (v & ~(1u << shift)) | ((edge ? 1u : 0u) << shift);
++	gicd_write32(cfg, v);
++	uint64_t aff = divo_gunyah_boot_affinity();
++	gicd_write32(0x6000u + 8u * intid, (uint32_t)aff);
++	gicd_write32(0x6004u + 8u * intid, (uint32_t)(aff >> 32));
++	divo_gunyah_gic_barrier(NULL);
++	/* Publish the slot before enabling the line: an immediate IRQ can never
++	 * hit an empty table. All GICD reads/writes stay with IRQs disabled. */
++	divo_gunyah_spi[slot].intid = intid;
++	divo_gunyah_spi[slot].handler = handler;
++	divo_gunyah_spi[slot].context = context;
++	divo_gunyah_spi[slot].enabled = 1;
++	divo_gunyah_spi[slot].count = 0;
++	__asm__ volatile("" ::: "memory");
++	divo_gunyah_spi_routes[(intid - 32u) / 32u] |= bit;
++	__asm__ volatile("" ::: "memory");
++	divo_gunyah_spi_used = slot + 1;
++	uint32_t rb = ((gicd_read32(0x80u + word) & bit) ? 1u : 0u) |
++	    ((gicd_read32(0x100u + word) & bit) ? 2u : 0u) |
++	    (((gicd_read32(cfg) >> shift) & 1u) << 2) |
++	    ((gicd_read32(pw) >> sh) & 0xffu) << 8;	uint64_t rt = ((uint64_t)gicd_read32(0x6000u + 8u * intid)) |
++	    ((uint64_t)gicd_read32(0x6004u + 8u * intid) << 32);
 +	gicd_write32(0x100u + word, bit);
++	uint32_t en = gicd_read32(0x100u + word) & bit;
 +	divo_gunyah_gic_barrier(NULL);
 +	(void)ml_set_interrupts_enabled(previous);
-+	divo_gunyah_spi_used = slot + 1;
-+	return 0;
++	if (readback) *readback = rb | (en ? 2u : 0u);
++	if (router) *router = rt;
++	return (rb & 1u) && en && ((rb >> 8) == 0xa0u) && rt == aff ? 0 : -5;
 +}
 +
-+void divo_gpu_gunyah_irq_mask(uint32_t intid, int masked)
++int divo_gpu_gunyah_irq_attach(uint32_t intid, int edge, void (*handler)(void *), void *context)
 +{
-+	if (!gicd_base || intid < 32 || intid >= 1020) return;
++	return divo_gunyah_spi_configure(intid, edge, handler, context, NULL, NULL);
++}
++
++int divo_gpu_gunyah_irq_share(uint32_t intid, void (*handler)(void *), void *context)
++{
++	if (!divo_gunyah_gic_initialized || !gicd_base || !handler ||
++	    intid < 32 || intid >= 1020) return -1;
++	boolean_t previous = ml_set_interrupts_enabled(FALSE);
++	int rc = 0;
++	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++) {
++		if (divo_gunyah_spi[i].intid == intid) {
++			uint32_t cfg = 0xc00u + (intid / 16u) * 4u;
++			/* 2 << ((intid % 16) * 2) is the edge-config bit pair. */
++			if (gicd_read32(cfg) & (2u << ((intid % 16u) * 2u))) rc = -2; /* edge line */
++			else if (divo_gunyah_spi_used >= GGIRQ_SPI_SLOTS) rc = -3;
++			else {
++				divo_gunyah_spi[divo_gunyah_spi_used].intid = intid;
++				divo_gunyah_spi[divo_gunyah_spi_used].handler = handler;
++				divo_gunyah_spi[divo_gunyah_spi_used].context = context;
++				divo_gunyah_spi[divo_gunyah_spi_used].enabled = 1;
++				divo_gunyah_spi[divo_gunyah_spi_used].count = 0;
++				__asm__ volatile("" ::: "memory");
++				divo_gunyah_spi_used++;
++			}
++			(void)ml_set_interrupts_enabled(previous);
++			return rc;
++		}
++	}
++	(void)ml_set_interrupts_enabled(previous);
++	return divo_gunyah_spi_configure(intid, 0, handler, context, NULL, NULL);
++}
++
++int divo_gpu_gunyah_irq_mask(uint32_t intid, int masked)
++{
++	if (!divo_gunyah_gic_initialized || !gicd_base || intid < 32 || intid >= 1020) return -1;
++	if (!(divo_gunyah_spi_routes[(intid - 32u) / 32u] & (1u << (intid % 32u)))) return -2;
 +	uint32_t word = (intid / 32u) * 4u, bit = 1u << (intid % 32u);
 +	boolean_t previous = ml_set_interrupts_enabled(FALSE);
 +	gicd_write32((masked ? 0x180u : 0x100u) + word, bit);
 +	divo_gunyah_gic_barrier(NULL);
 +	(void)ml_set_interrupts_enabled(previous);
++	return 0;
 +}
 +
 +uint64_t divo_gpu_gunyah_irq_spi_count(uint32_t intid)
 +{
++	if (intid < 32 || intid >= 1020) return 0;
++	if (!(divo_gunyah_spi_routes[(intid - 32u) / 32u] & (1u << (intid % 32u)))) return 0;
 +	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++)
 +		if (divo_gunyah_spi[i].intid == intid) return divo_gunyah_spi[i].count;
 +	return 0;
@@ -217,12 +275,17 @@
 +
 +int divo_gpu_gunyah_irq_dispatch(uint32_t intid)
 +{
-+	for (uint32_t i = 0; i < divo_gunyah_spi_used; i++) {
-+		if (divo_gunyah_spi[i].intid == intid && divo_gunyah_spi[i].handler) {
-+			divo_gunyah_spi[i].count = divo_gunyah_spi[i].count + 1;
-+			divo_gunyah_spi[i].handler(divo_gunyah_spi[i].context);
-+			return 1;
++	int handled = 0;
++	if (intid >= 32 && intid < 1020 &&
++	    (divo_gunyah_spi_routes[(intid - 32u) / 32u] & (1u << (intid % 32u)))) {
++		for (uint32_t i = 0; i < divo_gunyah_spi_used; i++) {
++			if (divo_gunyah_spi[i].intid == intid && divo_gunyah_spi[i].handler) {
++				divo_gunyah_spi[i].count = divo_gunyah_spi[i].count + 1;
++				divo_gunyah_spi[i].handler(divo_gunyah_spi[i].context);
++				handled = 1;
++			}
 +		}
++		if (handled) return 1;
 +	}
 +	{
 +		struct ggirq_io io = divo_gunyah_gic_io();
@@ -240,6 +303,15 @@
 +{
 +	boolean_t previous = ml_set_interrupts_enabled(FALSE);
 +	divo_gunyah_gic_initialized = 0;
++	for (uint32_t i = 0; i < 32; i++) divo_gunyah_spi_routes[i] = 0;
++	for (uint32_t i = 0; i < GGIRQ_SPI_SLOTS; i++) {
++		divo_gunyah_spi[i].intid = 0;
++		divo_gunyah_spi[i].enabled = 0;
++		divo_gunyah_spi[i].handler = NULL;
++		divo_gunyah_spi[i].context = NULL;
++		divo_gunyah_spi[i].count = 0;
++	}
++	divo_gunyah_spi_used = 0;
 +	divo_gpu_gunyah_irq_handler_registered();
 +	(void)ml_set_interrupts_enabled(previous);
 +}

@@ -46,7 +46,8 @@ SYMBOLS = tuple('_divo_gpu_' + name for name in (
       '_divo_gpu_gunyah_irq_guard_begin','_divo_gpu_gunyah_irq_guard_end',
       '_divo_gpu_gunyah_irq_invalidate','_divo_gpu_gunyah_irq_dispatch',
       '_divo_gpu_gunyah_irq_handler_registered','_divo_gpu_gunyah_irq_controller_changed',
-      '_divo_gpu_gunyah_irq_attach','_divo_gpu_gunyah_irq_mask','_divo_gpu_gunyah_irq_spi_count',
+      '_divo_gpu_gunyah_irq_attach','_divo_gpu_gunyah_irq_share',
+      '_divo_gpu_gunyah_irq_mask','_divo_gpu_gunyah_irq_spi_count',
       '_ggown_init','_ggown_bootstrap','_ggown_probe','_ggown_poll',
       '_ggown_copy_snapshot','_ggown_get_status','_ggown_get_channel','_ggown_invalidate',
       '_gpr_global_legacy_ipcc_claim','_gpr_global_legacy_ipcc_owns','_gpr_global_legacy_ipcc_release')

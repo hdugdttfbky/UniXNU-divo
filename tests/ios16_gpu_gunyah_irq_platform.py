@@ -115,8 +115,9 @@ static void fresh(void)
     memset(&divo_gunyah_irq_state, 0, sizeof(divo_gunyah_irq_state));
     memset(&divo_gunyah_spi, 0, sizeof(divo_gunyah_spi));
     divo_gunyah_spi_used = 0;
+    memset(divo_gunyah_spi_routes, 0, sizeof(divo_gunyah_spi_routes));
     spi_calls = spi_last_ctx = spi2_calls = 0;
-    memset(regs, 0, sizeof(regs)); regs[1] = 31;
+    memset(regs, 0, sizeof(regs)); regs[1] = 16;  /* TIYPER: 544 INTIDs (32..543) */
     irq_enabled = boot_cpu = 1; writes = 0; spi_writes = 0; spi_bad_writes = 0;
     BootCpuData.interrupt_handler = NULL;
     divo_gunyah_gic_initialized = 1; topology.num_cpus = 1;
@@ -178,10 +179,15 @@ int main(void)
     assert(spi_bad_writes == 0);
     /* Attach is one-shot per INTID and refuses duplicates. */
     assert(divo_gpu_gunyah_irq_attach(332, 0, spi_handler, handler_ctx) == -2);
-    /* Out-of-range refuses without touching GICD. */
+    /* Out-of-range and TIYPER-limited INTIDs refuse without touching GICD. */
     unsigned before = spi_writes;
     assert(divo_gpu_gunyah_irq_attach(31, 0, spi_handler, handler_ctx) == -1);
     assert(divo_gpu_gunyah_irq_attach(1020, 0, spi_handler, handler_ctx) == -1);
+    /* TIYPER announces 512 SPIs (32..543), so 707 is above the bound. */
+    assert(divo_gpu_gunyah_irq_attach(707, 0, spi_handler, handler_ctx) == -4);
+    assert(spi_writes == before);
+    /* mask() must refuse an INTID with no registered SPI route. */
+    assert(divo_gpu_gunyah_irq_mask(333, 1) == -2);
     assert(spi_writes == before);
     /* Dispatch calls the handler and increments count; unrelated INTIDs fall through. */
     irq_enabled = 0;
@@ -189,15 +195,32 @@ int main(void)
     assert(divo_gpu_gunyah_irq_spi_count(332) == 1);
     assert(!divo_gpu_gunyah_irq_dispatch(333));
     assert(spi_calls == 1);
-    /* A second INTID can be attached and dispatched independently. */
-    assert(divo_gpu_gunyah_irq_attach(707, 1, spi2_handler, NULL) == 0);
-    assert(divo_gpu_gunyah_irq_dispatch(707) == 1 && spi2_calls == 1 && spi_calls == 1);
+    /* A second INTID within the TIYPER bound can be attached independently. */
+    assert(divo_gpu_gunyah_irq_attach(543, 1, spi2_handler, NULL) == 0);
+    assert(divo_gpu_gunyah_irq_dispatch(543) == 1 && spi2_calls == 1 && spi_calls == 1);
+    /* GICD readback is modelled by gicd_write32: group1, enable, priority
+     * 0xa0 and boot affinity (MPIDR 0 -> 0) all match the configure call. */
+    assert(regs[(0x80 + 4 * (332 / 32)) / 4] & (1u << (332 % 32)));
+    assert(regs[(0x100 + 4 * (332 / 32)) / 4] & (1u << (332 % 32)));
+    assert(((regs[(0x400 + 332) / 4] >> ((332 % 4) * 8)) & 0xffu) == 0xa0u);
     /* Mask/unmask writes ICENABLER then ISENABLER; the host model keeps an
      * ISENABLER shadow: clear-enable clears the bit, set-enable sets it. */
-    divo_gpu_gunyah_irq_mask(332, 1);
+    assert(divo_gpu_gunyah_irq_mask(332, 1) == 0);
     assert(!(regs[(0x100 + 4 * (332 / 32)) / 4] & (1u << (332 % 32))));
-    divo_gpu_gunyah_irq_mask(332, 0);
+    assert(divo_gpu_gunyah_irq_mask(332, 0) == 0);
     assert(regs[(0x100 + 4 * (332 / 32)) / 4] & (1u << (332 % 32)));
+    /* Sharing a level-triggered line adds a second handler; dispatching runs
+     * both, while an edge-triggered line rejects sharing. */
+    assert(divo_gpu_gunyah_irq_share(332, spi2_handler, NULL) == 0);
+    assert(divo_gunyah_spi_used == 3);
+    assert(divo_gpu_gunyah_irq_dispatch(332) == 1 && spi_calls == 2 && spi2_calls == 2);
+    assert(divo_gpu_gunyah_irq_spi_count(332) == 2);
+    assert(divo_gpu_gunyah_irq_share(543, spi2_handler, NULL) == -2);
+    /* controller_changed revokes all SPI routes/slots and refuses mask(). */
+    divo_gpu_gunyah_irq_controller_changed();
+    assert(divo_gunyah_spi_used == 0 && divo_gunyah_spi_routes[9] == 0);
+    assert(divo_gpu_gunyah_irq_mask(332, 1) == -1);
+    assert(divo_gpu_gunyah_irq_spi_count(332) == 0);
     assert(spi_bad_writes == 0);
 
     puts("Native Gunyah IRQ glue RAM shim: guarded GIC access, IRQ-state restoration, handler/CPU refusal, SPI attach/dispatch and retained loss passed");
