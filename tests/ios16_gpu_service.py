@@ -251,6 +251,7 @@ public:
 #include "divo_gpu_hfi_alloc_impl.h"
 #include "divo_gpu_stack_impl.h"
 #include "divo_gpu_share_impl.h"
+int divo_gpu_kmd_selftest(DivoGPU *){return 1;} /* host fixture: hardware backend absent */
 template<class F> static void until(F condition) {
     auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     while(!condition()) {
