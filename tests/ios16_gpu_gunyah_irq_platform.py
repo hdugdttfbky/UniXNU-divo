@@ -80,22 +80,21 @@ static uint32_t gicd_read32(unsigned offset)
 static void gicd_write32(unsigned offset, uint32_t value)
 {
     /* Host model accepts the legacy clear-enable path and the SPI attach
-     * writes (IGROUPR 0x80, ISENABLER 0x100, IPRIORITYR 0x400, ICFGR 0xc00,
-     * IROUTER 0x6000). Every write is 4-byte aligned and bounds checked. */
+     * writes (IGROUPR 0x80..0xff, ISENABLER 0x100..0x17f, ICENABLER
+     * 0x180..0x1ff, IPRIORITYR 0x400..0x7ff, ICFGR 0xc00..0xfff,
+     * IROUTER 0x6000..0x7fff). Every write is 4-byte aligned and bounded. */
     assert(!irq_enabled && offset < sizeof(regs));
     assert(!(offset & 3));
     if (offset >= 0x180 && offset < 0x200) {
         assert(value && !(value & (value - 1)));
         ++writes; regs[(offset - 0x80) / 4] &= ~value;
-    } else if (offset == 0x80 || offset == 0x84 || offset == 0x88 || offset == 0x8c ||
-               offset == 0x90 || offset == 0x94 || offset == 0x98 || offset == 0x9c ||
-               offset == 0x100 || offset == 0x104 || offset == 0x108 || offset == 0x10c ||
-               offset == 0x110 || offset == 0x114 || offset == 0x118 || offset == 0x11c) {
-        ++spi_writes;
-        if (offset >= 0x100) regs[offset / 4] |= value;
-        else regs[offset / 4] = value;
-    } else if ((offset >= 0x400 && offset < 0x480) || (offset >= 0xc00 && offset < 0xc80) ||
-               (offset >= 0x6000 && offset < 0x8000)) {
+    } else if (offset >= 0x80 && offset < 0x180) {
+        ++spi_writes; regs[offset / 4] = value;
+    } else if (offset >= 0x400 && offset < 0x800) {
+        ++spi_writes; regs[offset / 4] = value;
+    } else if (offset >= 0xc00 && offset < 0x1000) {
+        ++spi_writes; regs[offset / 4] = value;
+    } else if (offset >= 0x6000 && offset < 0x8000) {
         ++spi_writes; regs[offset / 4] = value;
     } else {
         ++spi_bad_writes;

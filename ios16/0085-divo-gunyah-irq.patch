@@ -43,7 +43,7 @@
  #else
  	// Enable the forwarding of the vtimer interrupt
  	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
-@@ -248,3 +263,194 @@
+@@ -248,3 +263,200 @@
  {
  }
  #endif
@@ -172,7 +172,13 @@
 +	for (int spin = 0; spin < 100000; spin++)
 +		if (!(gicd_read32(0x0u) & 0x80000000u)) break;
 +	gicd_write32(0x80u + word, gicd_read32(0x80u + word) | bit);
-+	gicd_write32(0x400u + intid, 0xa0u);
++	{ /* IPRIORITYR is byte-per-INTID: RMW the aligned 32-bit word. */
++		uint32_t pw = 0x400u + (intid & ~3u);
++		uint32_t sh = (intid & 3u) * 8u;
++		uint32_t pv = gicd_read32(pw);
++		pv = (pv & ~(0xffu << sh)) | (0xa0u << sh);
++		gicd_write32(pw, pv);
++	}
 +	{
 +		uint32_t cfg = 0xc00u + (intid / 16u) * 4u;
 +		uint32_t shift = (intid % 16u) * 2u + 1u;
