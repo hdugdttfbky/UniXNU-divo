@@ -67,6 +67,7 @@ struct divo_kmd_state {
     uint64_t next_handle, fence, last_fence, last_wptr;
     uint64_t faults, suspends;
     uint32_t next_table_page;
+    bool tableNextInit;
     uint32_t foreground, background;
     bool registered;
 };
@@ -116,6 +117,14 @@ static int divoKmdMapPages(DivoGPU *self, uint64_t iova, const uint64_t *pa,
     if (!tables || !divo_gpu_kmd_access::root(self) || !pa || !pages)
         return 1;
     uint64_t pool = divo_gpu_kmd_access::root(self);
+    if (!divoKmd.tableNextInit) {
+        /* The builder reports how many pages of the 128-page pool are already
+         * used by the resident GGD/HFI mappings; client tables continue after
+         * them. Query() normally primes this, the selftest may run first. */
+        divoKmd.next_table_page = (uint32_t)divo_gpu_kmd_access::tablePages(self);
+        divoKmd.tableNextInit = true;
+        IOLog("DIVO GPU KMD: smmu table_next=%u\n", divoKmd.next_table_page);
+    }
     uint32_t next = divoKmd.next_table_page;
     static const unsigned shift[3] = { 30, 21, 12 };
     static const unsigned width[3] = { 2, 9, 9 };
@@ -288,6 +297,9 @@ static int divoKmdMethodBoMap(void *cookie, const void *in, uint32_t in_size,
         }
         bo->mapped = true;
         bo->iova = req->iova;
+    } else {
+        IOLog("DIVO GPU KMD: map failed rc=%d iova=%#llx bytes=%llu\n", rc,
+            (unsigned long long)req->iova, (unsigned long long)bo->bytes);
     }
     divoKmdUnlock();
     if (rc) return 5;
