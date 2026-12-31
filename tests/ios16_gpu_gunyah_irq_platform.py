@@ -192,10 +192,12 @@ int main(void)
     /* A second INTID can be attached and dispatched independently. */
     assert(divo_gpu_gunyah_irq_attach(707, 1, spi2_handler, NULL) == 0);
     assert(divo_gpu_gunyah_irq_dispatch(707) == 1 && spi2_calls == 1 && spi_calls == 1);
-    /* Mask/unmask writes the right bank bit and clears no other line. */
+    /* Mask/unmask writes ICENABLER then ISENABLER; the host model keeps an
+     * ISENABLER shadow: clear-enable clears the bit, set-enable sets it. */
     divo_gpu_gunyah_irq_mask(332, 1);
-    assert(regs[(0x180 + 4 * (332 / 32)) / 4] & (1u << (332 % 32)));
+    assert(!(regs[(0x100 + 4 * (332 / 32)) / 4] & (1u << (332 % 32))));
     divo_gpu_gunyah_irq_mask(332, 0);
+    assert(regs[(0x100 + 4 * (332 / 32)) / 4] & (1u << (332 % 32)));
     assert(spi_bad_writes == 0);
 
     puts("Native Gunyah IRQ glue RAM shim: guarded GIC access, IRQ-state restoration, handler/CPU refusal, SPI attach/dispatch and retained loss passed");
