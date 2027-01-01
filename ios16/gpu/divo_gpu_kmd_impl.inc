@@ -663,6 +663,17 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     bzero(cpu, 0x2000u);
     unsigned at = 0;
     uint64_t fresh_iova = 0;
+    /* v3: prepend the probe's exact leading packet to test whether a
+     * CP_THREAD_CONTROL switch inside a user IB kills subsequent
+     * CP_MEM_WRITE side effects on this CP state. */
+    unsigned pre = 0;
+    {
+        unsigned at0 = at;
+        if (at0 + 2u > 0x2000u / 4u) return 5;
+        cpu[at0++] = gguPm4(0x17u, 1u);
+        cpu[at0++] = 0x88000001u;
+        pre = at0 - at;
+    }
     for (uint32_t i = 0; i < words; ++i) {
         uint32_t dst;
         if (i < 6) {
@@ -683,7 +694,8 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
         cpu[at++] = 0u;
         cpu[at++] = magic + i;
     }
-    IOLog("DIVO GPU KMD SELFTEST: fresh_bo_iova=%#llx\n", (unsigned long long)fresh_iova);
+    IOLog("DIVO GPU KMD SELFTEST: fresh_bo_iova=%#llx ib_prefix=%u\n",
+        (unsigned long long)fresh_iova, pre);
     if (!gguFlush(cpu, 0x2000u)) return 6;
     /* Register a KMD BO handle that points at this premapped dev-pool range
      * so Submit's handle/IOVA validation runs exactly like a client call. */
