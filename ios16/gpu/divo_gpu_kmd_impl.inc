@@ -409,22 +409,20 @@ static int divoKmdMethodWaitFence(void *cookie, const void *in, uint32_t in_size
     uint64_t fence = ((const struct divo_kmd_wait_fence *)in)->fence;
     volatile uint32_t *mp = divo_gpu_kmd_access::cpMem(self);
     if (!mp) return 2;
-    uint32_t cap = (uint32_t)(((const struct divo_kmd_wait_fence *)in)->timeout_ns / 100000u);
-    if (!cap || cap > 20000u) cap = 20000u;
-    for (uint32_t i = 0; i < cap; ++i) {
-        /* Invalidate CPU cache before reading device-written fence memory:
-         * gguFlush is dc cvac (clean) and would keep stale CPU lines. */
-        if (!divoKmdCacheInvalidate((void *)mp, 64u)) return 3;
-        if (mp[1] == (uint32_t)fence) return 0;
-        IODelay(100);
+    /* Reuse the exact fence-wait path proven by gpu.hfi.clientvm / irq /
+     * spiirq (gguFlush + mp[1] + rptr == wptr) rather than a divergent
+     * cache-invalidate loop. */
+    bool ok = gguCpWaitFence(mp, (unsigned)divoKmd.last_wptr, (uint32_t)fence);
+    if (!ok) {
+        IOLog("DIVO GPU KMD: WaitFence timeout fence=%llu mp1=%u rptr=%u wptr=%u last_wptr=%llu hw_fault=%#x\n",
+            (unsigned long long)fence, mp[1],
+            divo_gpu_kmd_access::gxRead(self, 0x806u),
+            divo_gpu_kmd_access::gxRead(self, 0x807u),
+            (unsigned long long)divoKmd.last_wptr,
+            divo_gpu_kmd_access::gxRead(self, 0x821u));
+        return 4;
     }
-    IOLog("DIVO GPU KMD: WaitFence timeout fence=%llu mp1=%u rptr=%u wptr=%u last_wptr=%llu hw_fault=%#x\n",
-        (unsigned long long)fence, mp[1],
-        divo_gpu_kmd_access::gxRead(self, 0x806u),
-        divo_gpu_kmd_access::gxRead(self, 0x807u),
-        (unsigned long long)divoKmd.last_wptr,
-        divo_gpu_kmd_access::gxRead(self, 0x821u));
-    return 4;
+    return 0;
 }
 static int divoKmdMethodTimestamp(void *cookie, const void *in, uint32_t in_size,
     void *out, uint32_t *out_size)
