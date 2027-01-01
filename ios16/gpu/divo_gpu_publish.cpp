@@ -202,7 +202,7 @@ extern "C" IOService *divo_gpu_publish_accelerator(IOService *provider, bool att
     accel->setProperty("IOGLBundleName", "AppleMetalOpenGLRenderer");
     accel->setProperty("GPUChipID", (unsigned long long)0x43051401, 32);
     accel->setProperty("GPUModel", "Adreno750v2");
-    accel->setProperty("NativeSandboxGrantProcess", "backboardd,iconservicesagent,PosterBoard,SBRendererService,AegirPoster,CollectionsPoster,PhotosPosterProvider,GradientPosterExtension,EmojiPosterExtension,ExtragalacticPoster,PridePosterExtension,MercuryPosterExtension,DynamicBackgroundPosterExtension,GradientBackgroundPosterExtension,KaleidoscopePoster,WeatherPoster,UnityPoster,Unity2025Poster,RhizomePoster,LegacyPoster,ClockPosterExtension,InfographPoster,AvatarPosterExtension,AmbientPhotoFramePosterProvider,MonogramPosterExtension,LoadingPoster,MobileSlideShow,Preferences,MobileSafari,SafariViewService,com.apple.WebKit.GPU,com.apple.WebKit.WebContent");
+    accel->setProperty("NativeSandboxGrantProcess", "snapmetal-probe,backboardd,iconservicesagent,PosterBoard,SBRendererService,AegirPoster,CollectionsPoster,PhotosPosterProvider,GradientPosterExtension,EmojiPosterExtension,ExtragalacticPoster,PridePosterExtension,MercuryPosterExtension,DynamicBackgroundPosterExtension,GradientBackgroundPosterExtension,KaleidoscopePoster,WeatherPoster,UnityPoster,Unity2025Poster,RhizomePoster,LegacyPoster,ClockPosterExtension,InfographPoster,AvatarPosterExtension,AmbientPhotoFramePosterProvider,MonogramPosterExtension,LoadingPoster,MobileSlideShow,Preferences,MobileSafari,SafariViewService,com.apple.WebKit.GPU,com.apple.WebKit.WebContent");
     accel->registerService();
     return accel;
 }
