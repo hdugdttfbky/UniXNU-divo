@@ -400,7 +400,10 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     if (wp + need >= GGU_CP_RING_BYTES / 4u) { divoKmdUnlock(); return 4; }
     unsigned at = wp;
     uint64_t fence = ++divoKmd.fence;
-    uint32_t previous = (uint32_t)divoKmd.last_fence;
+    /* 0x14 waits for mem+4 to equal this value: use the completion word the
+     * CP itself last produced (spiirq leaves 0x22334455 there), so the wait
+     * passes immediately instead of stalling on a foreign value. */
+    uint32_t previous = mp[1];
 #define DIVO_P1(op, v) \
     do { ring[at++] = gguPm4((op), 1u); ring[at++] = (uint32_t)(v); } while (0)
 #define DIVO_P4(op, a, b, c, d) \
