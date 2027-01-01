@@ -184,11 +184,20 @@ static int divoKmdMethodBoAlloc(void *cookie, const void *in, uint32_t in_size,
     uint32_t off = divo_gpu_kmd_access::devOffset(self, (unsigned)bo_n);
     uint8_t *cpu = divo_gpu_kmd_access::devPointer(self, off);
     if (!cpu) return 5;
+    /* Expose the pinned kernel VA through an IOMemoryDescriptor so
+     * IOConnectMapMemory64 (bo_cpu_map) can map it into the client task with
+     * copyback cache attributes. Dev-pool pages are contiguous kernel RAM. */
+    IOMemoryDescriptor *view = IOMemoryDescriptor::withAddressRange(
+        (vm_address_t)cpu, (vm_size_t)bytes, kIODirectionInOut, kernel_task);
+    if (!view || view->prepare() != kIOReturnSuccess) {
+        if (view) view->release();
+        return 6;
+    }
     divoKmdLock();
     struct divo_kmd_bo *bo = NULL;
     for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
         if (!divoKmd.bo[i].used) { bo = &divoKmd.bo[i]; break; }
-    if (!bo) { divoKmdUnlock(); return 6; }
+    if (!bo) { divoKmdUnlock(); view->complete(); view->release(); return 7; }
     *bo = (struct divo_kmd_bo){};
     bo->used = true;
     bo->mapped = true;
@@ -197,6 +206,7 @@ static int divoKmdMethodBoAlloc(void *cookie, const void *in, uint32_t in_size,
     bo->align_log2 = req->align_log2;
     bo->iova = GGD_IOVA(off);
     bo->cpu = cpu;
+    bo->md = view;
     bo->devOff = off;
     bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
     divoKmdUnlock();
