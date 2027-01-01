@@ -41,6 +41,15 @@ struct divo_gpu_kmd_access {
     }
     static uint32_t gxRead(DivoGPU *s, uint32_t reg) { return s->gguGxRead(reg); }
     static void gxWrite(DivoGPU *s, uint32_t reg, uint32_t v) { s->gguGxWrite(reg, v); }
+    static bool devPremapped(DivoGPU *s) { return s->devPoolPremapped; }
+    static int devAlloc(DivoGPU *s, uint32_t bytes, uint32_t align, uint32_t flags, uint32_t kind) {
+        return ggd_alloc(&s->devPool, bytes, align, flags, kind);
+    }
+    static uint32_t devOffset(DivoGPU *s, unsigned index) {
+        return s->devPool.allocations[index].offset;
+    }
+    static uint8_t *devPointer(DivoGPU *s, uint32_t off) { return s->devPointer(off); }
+    static uint64_t registerDevBo(DivoGPU *s, uint32_t off, uint64_t bytes, uint64_t iova);
 };
 
 enum {
@@ -97,6 +106,35 @@ static struct divo_kmd_bo *divoKmdFindToken(uint32_t token)
             return &divoKmd.bo[i];
     return NULL;
 }
+/* Register an already-mapped premapped dev-pool range as a KMD BO handle so
+ * the selftest exercises the same handle/IOVA validation as a client call.
+ * No allocation, no page-table edit, no TLBI. */
+static uint64_t divoKmdRegisterDevBo(DivoGPU *self, uint32_t off, uint64_t bytes, uint64_t iova)
+{
+    (void)self;
+    divoKmdLock();
+    struct divo_kmd_bo *bo = NULL;
+    for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
+        if (!divoKmd.bo[i].used) { bo = &divoKmd.bo[i]; break; }
+    if (!bo) { divoKmdUnlock(); return 0; }
+    *bo = (struct divo_kmd_bo){};
+    bo->used = true;
+    bo->mapped = true;
+    bo->handle = ++divoKmd.next_handle;
+    bo->bytes = bytes;
+    bo->align_log2 = 12u;
+    bo->iova = iova;
+    bo->pa = 0;
+    bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
+    divoKmdUnlock();
+    IOLog("DIVO GPU KMD SELFTEST: dev BO handle=%llu off=%#x iova=%#llx\n",
+        (unsigned long long)bo->handle, off, (unsigned long long)iova);
+    return bo->handle;
+}
+uint64_t divo_gpu_kmd_access::registerDevBo(DivoGPU *s, uint32_t off, uint64_t bytes, uint64_t iova)
+{
+    return divoKmdRegisterDevBo(s, off, bytes, iova);
+}
 static void divoKmdTlbSync(DivoGPU *self)
 {
     uint32_t st = 0;
@@ -137,8 +175,12 @@ static int divoKmdMapPages(DivoGPU *self, uint64_t iova, const uint64_t *pa,
             if (!tables[slot]) {
                 if (!map) break;
                 if (next >= DIVO_KMD_TABLE_PAGES) return 3;
+                /* Commit the allocation immediately: a later per-page failure
+                 * must never re-issue pages that are already referenced by a
+                 * live table slot. */
                 tables[slot] = (pool + 4096u * next) | 3u;
                 ++next;
+                divoKmd.next_table_page = next;
             }
             uint64_t entry = tables[slot] & UINT64_C(0x0000fffffffff000);
             if (entry < pool || entry >= pool + 4096u * DIVO_KMD_TABLE_PAGES) return 4;
@@ -148,7 +190,6 @@ static int divoKmdMapPages(DivoGPU *self, uint64_t iova, const uint64_t *pa,
         size_t leaf = table * 512u + ((va >> 12) & 511u);
         tables[leaf] = map ? (pa[p] | attrs) : 0u;
     }
-    divoKmd.next_table_page = next;
     if (!divo_gpu_cache_publish(tables, DIVO_KMD_TABLE_PAGES * 4096u)) return 5;
     divoKmdTlbSync(self);
     return 0;
@@ -547,50 +588,57 @@ static int divoKmdCacheInvalidate(void *p, size_t n)
     return 1;
 }
 
-/* Kernel-side hardware closure of the KMD BO path: allocate a BO, map it at a
- * client IOVA, fill an indirect buffer with CP_MEM_WRITE magic words, submit
- * it through the real KMD Submit/WaitFence path, then read the BO back. */
+/* Kernel-side hardware closure of the KMD BO path.
+ *
+ * Uses the already premapped development pool (gpu.hfi.cp -> premapDevPool
+ * mapped all 64 MiB with one bulk publication) instead of editing the live
+ * SMMU tables. Rationale: divo_gpu_mapping_impl.h documents that on GT6 real
+ * hardware the device intermittently wedges after ~25-30 full-pool
+ * dc cvac + TLBI syncs, and gpu.hfi.clientvm already performed one rebuild +
+ * TLBI right before this point. A dynamic page-table edit here would push
+ * into that wedge window and has already killed the CDC link twice.
+ *
+ * Alloc -> IOVA is GGD_IOVA(off) (0x61000000+off), already covered by the
+ * premap; CPU access goes through devPointer(off). No TLBI, no table write. */
 int divo_gpu_kmd_selftest(DivoGPU *self)
 {
     if (!self || !divo_gpu_kmd_access::cpReady(self)) return 1;
-    struct divo_kmd_bo_alloc alloc_req = { 0x2000u, 12u, 0u };
-    struct divo_kmd_bo_alloc_reply alloc_rep = {};
-    uint32_t out = sizeof(alloc_rep);
-    int rc = divoKmdMethodBoAlloc(self, &alloc_req, sizeof(alloc_req), &alloc_rep, &out);
-    if (rc) { IOLog("DIVO GPU KMD SELFTEST: alloc failed code=%d\n", rc); return 2; }
-    divoKmdLock();
-    struct divo_kmd_bo *bo = divoKmdFind(alloc_rep.handle);
-    uint64_t iova = bo ? DIVO_KMD_VA_START : 0;
-    divoKmdUnlock();
-    if (!bo) return 3;
-    struct divo_kmd_bo_map map_req = { alloc_rep.handle, iova, 3u, 1u, 3u, 0u };
-    struct divo_kmd_bo_map_reply map_rep = {};
-    out = sizeof(map_rep);
-    rc = divoKmdMethodBoMap(self, &map_req, sizeof(map_req), &map_rep, &out);
-    if (rc) { IOLog("DIVO GPU KMD SELFTEST: map failed code=%d\n", rc); return 4; }
-    uint32_t *cpu = (uint32_t *)(bo->alloc_md ? bo->alloc_md->getBytesNoCopy() : NULL);
-    if (!cpu) return 5;
+    if (!divo_gpu_kmd_access::devPremapped(self)) {
+        IOLog("DIVO GPU KMD SELFTEST: dev pool not premapped\n");
+        return 2;
+    }
+    /* Two 4 KiB pages from the premapped dev pool: page 0 holds the PM4
+     * indirect buffer, page 1 receives the CP_MEM_WRITE magic words. */
+    int bo_n = divo_gpu_kmd_access::devAlloc(self, 0x2000u, 4096u, 0x33fu, 0u);
+    if (bo_n < 0) { IOLog("DIVO GPU KMD SELFTEST: dev alloc failed\n"); return 3; }
+    uint32_t bo_off = divo_gpu_kmd_access::devOffset(self, (unsigned)bo_n);
+    uint32_t *cpu = (uint32_t *)divo_gpu_kmd_access::devPointer(self, bo_off);
+    if (!cpu) return 4;
+    uint64_t iova = GGD_IOVA(bo_off);
     const uint32_t magic = 0x4b4d4455u; /* 'UDMK' */
     const uint32_t words = 8u;
     bzero(cpu, 0x2000u);
     unsigned at = 0;
     for (uint32_t i = 0; i < words; ++i) {
         uint32_t dst = (uint32_t)(iova + 0x1000u + i * 4u);
-        if (at + 4u > 0x2000u / 4u) return 6;
+        if (at + 4u > 0x2000u / 4u) return 5;
         cpu[at++] = gguPm4(0x3du, 3u); /* CP_MEM_WRITE */
         cpu[at++] = dst;
         cpu[at++] = 0u;
         cpu[at++] = magic + i;
     }
-    if (!gguFlush(cpu, 0x2000u)) return 7;
+    if (!gguFlush(cpu, 0x2000u)) return 6;
+    /* Register a KMD BO handle that points at this premapped dev-pool range
+     * so Submit's handle/IOVA validation runs exactly like a client call. */
+    uint64_t handle = divo_gpu_kmd_access::registerDevBo(self, bo_off, 0x2000u, iova);
+    if (!handle) { IOLog("DIVO GPU KMD SELFTEST: register dev BO failed\n"); return 7; }
     struct divo_kmd_submit sub = {};
     sub.buffer_count = 1u;
-    sub.buffers[0] = { alloc_rep.handle, iova, at * 4u };
+    sub.buffers[0] = { handle, iova, at * 4u };
     struct divo_kmd_submit_reply sub_rep = {};
-    out = sizeof(sub_rep);
-    rc = divoKmdMethodSubmit(self, &sub, sizeof(sub), &sub_rep, &out);
-    if (rc) { IOLog("DIVO GPU KMD SELFTEST: submit failed code=%d fence=%llu\n", rc,
-        (unsigned long long)sub_rep.fence); return 8; }
+    uint32_t out = sizeof(sub_rep);
+    int rc = divoKmdMethodSubmit(self, &sub, sizeof(sub), &sub_rep, &out);
+    if (rc) { IOLog("DIVO GPU KMD SELFTEST: submit failed code=%d\n", rc); return 8; }
     struct divo_kmd_wait_fence wait = { sub_rep.fence, 2000000000ull };
     rc = divoKmdMethodWaitFence(self, &wait, sizeof(wait), NULL, NULL);
     IOLog("DIVO GPU KMD SELFTEST: fence=%llu wait code=%d rptr=%u wptr=%u hw_fault=%#x\n",
@@ -605,7 +653,7 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
         if (cpu[0x1000u / 4u + i] != magic + i) ++bad;
     IOLog("DIVO GPU KMD SELFTEST: loopback words=%u bad=%u w0=%#x expect=%#x\n",
         words, bad, cpu[0x1000u / 4u], magic);
-    struct divo_kmd_bo_free free_req = { alloc_rep.handle };
+    struct divo_kmd_bo_free free_req = { handle };
     int fr = divoKmdMethodBoFree(self, &free_req, sizeof(free_req), NULL, NULL);
     if (bad) return 11;
     if (fr) return 12;
