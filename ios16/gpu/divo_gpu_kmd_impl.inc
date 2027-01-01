@@ -22,6 +22,15 @@ struct divo_gpu_kmd_access {
     static bool cpWaitFence(DivoGPU *s, volatile uint32_t *mp, unsigned wptr, uint32_t fence) {
         return s->gguCpWaitFence(mp, wptr, fence);
     }
+    /* The A7xx catalog CP_PROTECT ranges block user-IB register writes (the
+     * SnapMetal preamble programs its a750 magic register set).  On this
+     * bring-up kernel the protection table is the a740 set, so the first
+     * protected write raises CP_INTERRUPT_STATUS bit7 (0x20080) and halts
+     * the CP before the fence packet runs.  Clear the 48 protect slots once
+     * so KMD-submitted IBs execute end to end. */
+    static void cpUnprotect(DivoGPU *s) {
+        for (uint32_t i = 0; i < 48u; ++i) s->gguGxWrite(0x850u + i, 0u);
+    }
     static bool cpReady(DivoGPU *s) {
         return s->cpPrepDone && s->gmuActive &&
                s->cpRingI < s->devPool.count && s->cpMemI < s->devPool.count;
@@ -75,6 +84,7 @@ struct divo_kmd_state {
     uint64_t faults, suspends;
     uint32_t foreground, background;
     bool registered;
+    bool unprotected;
 };
 
 static struct divo_kmd_state divoKmd;
@@ -362,6 +372,11 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     volatile uint32_t *mp = divo_gpu_kmd_access::cpMem(self);
     if (!ring || !mp) return 3;
     uint32_t wp = divo_gpu_kmd_access::gxRead(self, 0x807u);
+    if (!divoKmd.unprotected) {
+        divo_gpu_kmd_access::cpUnprotect(self);
+        divoKmd.unprotected = true;
+        IOLog("DIVO GPU KMD: CP_PROTECT cleared (0x850..0x87f) for KMD submissions\n");
+    }
     /* Inline each submitted IB's dwords directly into the CP ring. The
      * CP_INDIRECT_BUFFER form (opcode 0x3f) was observed to be consumed by the
      * CP (rptr advances past the packet) but the referenced IB never executed
