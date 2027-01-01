@@ -74,7 +74,10 @@ def main():
     assert "divoKmdTlbSync" not in code, "KMD must not issue live TLBI"
     require(impl, "devPremapped", "all KMD BOs come from the bulk premap")
     require(impl, "GGU_CP_RING_BYTES", "CP ring guard")
-    require(impl, "ring[at++] = src[j]", "IB dword inlining into the CP ring")
+    require(impl, "gguPm4(0x3fu, 3u)", "CP_INDIRECT_BUFFER per submitted IB")
+    require(impl, "DIVO_P1(0x17u, 0x80000001u)", "a750 thread-control framing")
+    require(impl, "DIVO_P1(0x65u, 0x101u)", "IFPC marker around the IB")
+    require(impl, "DIVO_P4(0x46u, 0x08000031u, mem_iova + 4u", "ring completion fence")
     require(impl, "int divo_gpu_kmd_selftest(DivoGPU *self)", "kernel loopback selftest")
     require(impl, "divoKmdCacheInvalidate", "read-back cache invalidate")
     require(impl, "devPremapped", "selftest must use the premapped dev pool")
