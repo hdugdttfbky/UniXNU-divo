@@ -408,7 +408,7 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
         }
         words += (uint32_t)(b->bytes / 4u);
     }
-    uint32_t need = 39u + 31u + words; /* prologue(13+26) + fence 31 + words */
+    uint32_t need = 11u + words; /* 2+2 frame + 5 fence + 2 both + words */
     if (wp + need >= GGU_CP_RING_BYTES / 4u) { divoKmdUnlock(); return 4; }
     unsigned at = wp;
     uint64_t fence = ++divoKmd.fence;
@@ -423,25 +423,9 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     do { uint32_t _r = (r); \
          ring[at++] = 0x40000001u | (_r << 8) | ((1u ^ __builtin_parity(_r)) << 27); \
          ring[at++] = (uint32_t)(v); } while (0)
-    /* ---- prologue: IFPC off before reset, BR/BV thread framing ---- */
+    /* ---- minimal frame: thread both, BR, inline IB, completion fence ---- */
     DIVO_P1(0x17u, 3u);                 /* THREAD both */
-    DIVO_P1(0x65u, 0x101u);             /* CP_SET_MARKER: IFPC disable */
     DIVO_P1(0x17u, 1u);                 /* thread BR */
-    DIVO_P4(0x14u, 0u, mem_iova + 4u, 0u, previous); /* CP_WAIT_TIMESTAMP */
-    DIVO_P1(0x17u, 0x80000003u);        /* sync threads + both */
-    DIVO_P1(0x1fu, 0xfu);               /* CP_RESET_CONTEXT_STATE */
-    DIVO_P1(0x17u, 0x80000003u);
-    DIVO_P1(0x46u, 0x26u);              /* LRZ_FLUSH_INVALIDATE */
-    DIVO_P1(0x17u, 0x80000001u);
-    DIVO_REG(0x50eu, 1u);               /* RBBM_PERFCTR_SRAM_INIT_CMD */
-    DIVO_P1(0x46u, 0x31u);              /* CACHE_INVALIDATE */
-    ring[at++] = gguPm4(0x3cu, 6u);     /* CP_WAIT_REG_MEM: SRAM init done */
-    ring[at++] = 3u; ring[at++] = 0x50fu; ring[at++] = 0u;
-    ring[at++] = 1u; ring[at++] = 1u; ring[at++] = 0u;
-    DIVO_P1(0x46u, 0x32u);              /* CACHE_FLUSH7 */
-    DIVO_P1(0x46u, 0x33u);              /* CACHE_INVALIDATE7 */
-    ring[at++] = gguPm4(0x26u, 0u);     /* CP_WAIT_FOR_IDLE */
-    DIVO_P1(0x17u, 3u);                 /* thread both */
     /* ---- user words (inline, one blob per submitted buffer) ---- */
     for (uint32_t i = 0; i < req->buffer_count; ++i) {
         const struct divo_kmd_submit_buffer *b = &req->buffers[i];
@@ -450,18 +434,9 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
         uint32_t dwords = (uint32_t)(b->bytes / 4u);
         for (uint32_t j = 0; j < dwords; ++j) ring[at++] = src[j];
     }
-    /* ---- framed fence (BV completion then BR-ring completion at mem+4) ---- */
-    DIVO_REG(0x885u, (uint32_t)fence);  /* CP_SCRATCH(2) */
-    DIVO_P1(0x17u, 1u);
-    DIVO_P1(0x46u, 0x18u);              /* CCU_INVALIDATE_DEPTH */
-    DIVO_P1(0x46u, 0x19u);              /* CCU_INVALIDATE_COLOR */
-    DIVO_P1(0x17u, 2u);                 /* BV */
-    DIVO_P4(0x46u, 0x08000031u, mem_iova + 12u, 0u, (uint32_t)fence); /* BV timestamp */
-    DIVO_P1(0x17u, 1u);                 /* BR */
-    DIVO_P4(0x14u, 0u, mem_iova + 12u, 0u, (uint32_t)fence);          /* BR waits BV */
-    DIVO_P4(0x46u, 0x88000031u, mem_iova + 4u, 0u, (uint32_t)fence);  /* ring fence + IRQ */
+    /* ---- completion fence at mem+4 (CACHE_CLEAN | WRITE_ENABLE) ---- */
+    DIVO_P4(0x46u, 0x08000031u, mem_iova + 4u, 0u, (uint32_t)fence);
     DIVO_P1(0x17u, 3u);
-    DIVO_P1(0x65u, 0x100u);             /* CP_SET_MARKER: IFPC back on */
 #undef DIVO_P1
 #undef DIVO_P4
 #undef DIVO_REG
