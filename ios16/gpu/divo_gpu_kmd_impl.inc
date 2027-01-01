@@ -609,7 +609,12 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     }
     /* Two 4 KiB pages from the premapped dev pool: page 0 holds the PM4
      * indirect buffer, page 1 receives the CP_MEM_WRITE magic words. */
-    int bo_n = divo_gpu_kmd_access::devAlloc(self, 0x2000u, 4096u, 0x33fu, 0u);
+    /* The CP fetches the IB with execute permission: allocate from the cached
+     * region (< GGD_CACHE_BYTES, ucode=1 in premapDevPool) so the leaf carries
+     * GPU execute. A 0x33f allocation lands above 0x800000, which is
+     * non-executable and makes the CP consume the INDIRECT_BUFFER header then
+     * stall before the fence (observed rptr=83 wptr=88 hw_fault=0). */
+    int bo_n = divo_gpu_kmd_access::devAlloc(self, 0x2000u, 4096u, 0x81u, 0u);
     if (bo_n < 0) { IOLog("DIVO GPU KMD SELFTEST: dev alloc failed\n"); return 3; }
     uint32_t bo_off = divo_gpu_kmd_access::devOffset(self, (unsigned)bo_n);
     uint32_t *cpu = (uint32_t *)divo_gpu_kmd_access::devPointer(self, bo_off);
