@@ -19,6 +19,9 @@
  * stays in one unit without widening driver state visibility. All GPU mappings
  * come from the single bulk premap; no live SMMU table editing is ever done. */
 struct divo_gpu_kmd_access {
+    static bool cpWaitFence(DivoGPU *s, volatile uint32_t *mp, unsigned wptr, uint32_t fence) {
+        return s->gguCpWaitFence(mp, wptr, fence);
+    }
     static bool cpReady(DivoGPU *s) {
         return s->cpPrepDone && s->gmuActive &&
                s->cpRingI < s->devPool.count && s->cpMemI < s->devPool.count;
@@ -412,7 +415,7 @@ static int divoKmdMethodWaitFence(void *cookie, const void *in, uint32_t in_size
     /* Reuse the exact fence-wait path proven by gpu.hfi.clientvm / irq /
      * spiirq (gguFlush + mp[1] + rptr == wptr) rather than a divergent
      * cache-invalidate loop. */
-    bool ok = gguCpWaitFence(mp, (unsigned)divoKmd.last_wptr, (uint32_t)fence);
+    bool ok = divo_gpu_kmd_access::cpWaitFence(self, mp, (unsigned)divoKmd.last_wptr, (uint32_t)fence);
     if (!ok) {
         IOLog("DIVO GPU KMD: WaitFence timeout fence=%llu mp1=%u rptr=%u wptr=%u last_wptr=%llu hw_fault=%#x\n",
             (unsigned long long)fence, mp[1],
