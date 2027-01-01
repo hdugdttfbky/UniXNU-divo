@@ -5,6 +5,7 @@ IOUserClient dispatcher and backend register all 18 methods. No GPU or IOKit
 execution is involved.
 """
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -68,8 +69,10 @@ def main():
     require(pub, "divoKmdInSize[DIVO_KMD_SELECTOR_COUNT]", "exact input sizes")
     require(pub, "divoKmdOutSize[DIVO_KMD_SELECTOR_COUNT]", "exact output sizes")
     require(impl, "DIVO_KMD_VA_START = 0x6a000000u", "client VA arena")
-    require(impl, "divo_gpu_cache_publish", "SMMU table cache publication")
-    require(impl, "divoKmdTlbSync", "SMMU TLB invalidation")
+    code = re.sub(r'/\*.*?\*/|//[^\n]*', '', impl, flags=re.S)
+    assert "divoKmdMapPages" not in code, "KMD must not edit live SMMU tables"
+    assert "divoKmdTlbSync" not in code, "KMD must not issue live TLBI"
+    require(impl, "devPremapped", "all KMD BOs come from the bulk premap")
     require(impl, "GGU_CP_RING_BYTES", "CP ring guard")
     require(impl, "ring[at++] = src[j]", "IB dword inlining into the CP ring")
     require(impl, "int divo_gpu_kmd_selftest(DivoGPU *self)", "kernel loopback selftest")

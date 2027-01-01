@@ -14,18 +14,11 @@
 
 #include "divo_gpu_publish.h"
 
-/* Friend accessor for DivoGPU's protected resident pool, SMMU tables and CP
- * ring. DivoGPU declares `friend struct divo_gpu_kmd_access;` so the KMD ABI
- * backend stays in one unit without widening driver state visibility. */
+/* Friend accessor for DivoGPU's protected resident pool and CP ring.
+ * DivoGPU declares `friend struct divo_gpu_kmd_access;` so the KMD ABI backend
+ * stays in one unit without widening driver state visibility. All GPU mappings
+ * come from the single bulk premap; no live SMMU table editing is ever done. */
 struct divo_gpu_kmd_access {
-    static void tlbWrite32(DivoGPU *s, size_t at, uint32_t v) { s->smmuWrite32(s, at, v); }
-    static int tlbRead32(DivoGPU *s, size_t at, uint32_t *v) { return s->smmuRead32(s, at, v); }
-    static uint64_t *tables(DivoGPU *s) {
-        return s->gpuTableMemory ? (uint64_t *)s->gpuTableMemory->getBytesNoCopy() : NULL;
-    }
-    static uint64_t root(DivoGPU *s) { return s->gpuRoot; }
-    static size_t tablePages(DivoGPU *s) { return s->smmuGpuTables.table_pages; }
-    static bool hasTables(DivoGPU *s) { return s->gpuTableMemory != NULL; }
     static bool cpReady(DivoGPU *s) {
         return s->cpPrepDone && s->gmuActive &&
                s->cpRingI < s->devPool.count && s->cpMemI < s->devPool.count;
@@ -57,8 +50,7 @@ enum {
     DIVO_KMD_VA_BYTES = 0x04000000u, /* 64 MiB, disjoint from all GGD/HFI/GMU ranges */
     DIVO_KMD_MAX_BO = 128u,
     DIVO_KMD_MAX_BO_BYTES = 0x400000u,
-    DIVO_KMD_TOKEN_BASE = 0x10000000u,
-    DIVO_KMD_TABLE_PAGES = 128u
+    DIVO_KMD_TOKEN_BASE = 0x10000000u
 };
 
 struct divo_kmd_bo {
@@ -68,6 +60,7 @@ struct divo_kmd_bo {
     IOBufferMemoryDescriptor *alloc_md;
     IOMemoryDescriptor *md;
     uint8_t *cpu; /* kernel VA of the backing (dev pool or host BO) */
+    uint32_t devOff; /* offset into DivoGPU's premapped dev pool, 0 if host BO */
     char metadata[64];
 };
 
@@ -76,8 +69,6 @@ struct divo_kmd_state {
     struct divo_kmd_bo bo[DIVO_KMD_MAX_BO];
     uint64_t next_handle, fence, last_fence, last_wptr;
     uint64_t faults, suspends;
-    uint32_t next_table_page;
-    bool tableNextInit;
     uint32_t foreground, background;
     bool registered;
 };
@@ -136,75 +127,11 @@ uint64_t divo_gpu_kmd_access::registerDevBo(DivoGPU *s, uint32_t off, uint64_t b
 {
     return divoKmdRegisterDevBo(s, off, bytes, iova);
 }
-static void divoKmdTlbSync(DivoGPU *self)
-{
-    uint32_t st = 0;
-    divo_gpu_kmd_access::tlbWrite32(self, 0x20000u + 0x618u, 0u); /* TLBIALL on GPU bank0 */
-    divo_gpu_kmd_access::tlbWrite32(self, 0x20000u + 0x7f0u, 0xffffffffu); /* TLBSYNC */
-    __asm__ volatile("dsb ish" ::: "memory");
-    for (unsigned i = 0; i < 1000; ++i) {
-        if (divo_gpu_kmd_access::tlbRead32(self, 0x20000u + 0x7f4u, &st) || !(st & 1u)) break;
-        IODelay(1);
-    }
-}
-/* Walk/update the live 32-bit LPAE level 1/2/3 tables owned by this service.
- * All table storage is pre-allocated contiguous kernel RAM at gpuRoot. */
-static int divoKmdMapPages(DivoGPU *self, uint64_t iova, const uint64_t *pa,
-    uint32_t pages, uint64_t attrs, bool map)
-{
-    uint64_t *tables = self ? divo_gpu_kmd_access::tables(self) : NULL;
-    if (!tables || !divo_gpu_kmd_access::root(self) || !pa || !pages)
-        return 1;
-    uint64_t pool = divo_gpu_kmd_access::root(self);
-    if (!divoKmd.tableNextInit) {
-        /* The builder reports how many pages of the 128-page pool are already
-         * used by the resident GGD/HFI mappings; client tables continue after
-         * them. Query() normally primes this, the selftest may run first. */
-        divoKmd.next_table_page = (uint32_t)divo_gpu_kmd_access::tablePages(self);
-        divoKmd.tableNextInit = true;
-        IOLog("DIVO GPU KMD: smmu table_next=%u\n", divoKmd.next_table_page);
-    }
-    uint32_t next = divoKmd.next_table_page;
-    static const unsigned shift[3] = { 30, 21, 12 };
-    static const unsigned width[3] = { 2, 9, 9 };
-    for (uint32_t p = 0; p < pages; ++p) {
-        uint64_t va = iova + (uint64_t)p * 4096u;
-        if (va >= (1u << 32)) return 2;
-        size_t table = 0;
-        for (unsigned level = 0; level < 3; ++level) {
-            size_t slot = table * 512u + ((va >> shift[level]) & ((1u << width[level]) - 1u));
-            if (!tables[slot]) {
-                if (!map) break;
-                if (next >= DIVO_KMD_TABLE_PAGES) return 3;
-                /* Commit the allocation immediately: a later per-page failure
-                 * must never re-issue pages that are already referenced by a
-                 * live table slot. */
-                tables[slot] = (pool + 4096u * next) | 3u;
-                ++next;
-                divoKmd.next_table_page = next;
-            }
-            uint64_t entry = tables[slot] & UINT64_C(0x0000fffffffff000);
-            if (entry < pool || entry >= pool + 4096u * DIVO_KMD_TABLE_PAGES) return 4;
-            table = (size_t)((entry - pool) / 4096u);
-        }
-        if (table >= DIVO_KMD_TABLE_PAGES) return 4;
-        size_t leaf = table * 512u + ((va >> 12) & 511u);
-        tables[leaf] = map ? (pa[p] | attrs) : 0u;
-    }
-    if (!divo_gpu_cache_publish(tables, DIVO_KMD_TABLE_PAGES * 4096u)) return 5;
-    divoKmdTlbSync(self);
-    return 0;
-}
-
 static int divoKmdMethodQuery(void *cookie, const void *in, uint32_t in_size,
     void *out, uint32_t *out_size)
 {
-    if (!divoKmd.next_table_page && cookie) {
-        divoKmd.next_table_page =
-            (uint32_t)divo_gpu_kmd_access::tablePages((DivoGPU *)cookie);
-        IOLog("DIVO GPU KMD: SMMU table_next=%u\n", divoKmd.next_table_page);
-    }
-    (void)in; (void)in_size;
+    IOLog("DIVO GPU KMD: sel=1 query ok\n");
+    (void)cookie; (void)in; (void)in_size;
     if (!out || !out_size || *out_size < sizeof(struct divo_kmd_params)) return 1;
     struct divo_kmd_params *p = (struct divo_kmd_params *)out;
     p->abi_version = DIVO_KMD_ABI_VERSION;
@@ -244,27 +171,33 @@ static int divoKmdMethodBoAlloc(void *cookie, const void *in, uint32_t in_size,
         !out || !out_size || *out_size < sizeof(struct divo_kmd_bo_alloc_reply)) return 1;
     const struct divo_kmd_bo_alloc *req = (const struct divo_kmd_bo_alloc *)in;
     uint64_t bytes = (req->bytes + 4095u) & ~UINT64_C(4095);
+    uint32_t align = 1u << (req->align_log2 < 12 ? 12u :
+                           (req->align_log2 > 22 ? 22u : req->align_log2));
     if (!bytes || bytes > DIVO_KMD_MAX_BO_BYTES || req->align_log2 < 12 ||
         req->align_log2 > 24 || req->contiguous > 1) return 2;
-    IOBufferMemoryDescriptor *md = gpuAllocateHostMemory((size_t)bytes);
-    if (!md) return 3;
-    IOByteCount span = 0;
-    uint64_t pa = md->getPhysicalSegment(0, &span, kIOMemoryMapperNone);
-    if (!pa || (uint64_t)span < bytes) { md->release(); return 4; }
+    /* Back BOs with the premapped dev pool: one bulk publication covered all
+     * 64 MiB (gpu.hfi.cp -> premapDevPool). Editing live SMMU tables + TLBI on
+     * every client BoMap crashes GT6 (esr=0xf2000001 in divoKmdMapPages). */
+    if (!divo_gpu_kmd_access::devPremapped(self)) return 3;
+    int bo_n = divo_gpu_kmd_access::devAlloc(self, (uint32_t)bytes, align, 0x81u, 0u);
+    if (bo_n < 0) return 4;
+    uint32_t off = divo_gpu_kmd_access::devOffset(self, (unsigned)bo_n);
+    uint8_t *cpu = divo_gpu_kmd_access::devPointer(self, off);
+    if (!cpu) return 5;
     divoKmdLock();
     struct divo_kmd_bo *bo = NULL;
     for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
         if (!divoKmd.bo[i].used) { bo = &divoKmd.bo[i]; break; }
-    if (!bo) { divoKmdUnlock(); md->release(); return 5; }
+    if (!bo) { divoKmdUnlock(); return 6; }
     *bo = (struct divo_kmd_bo){};
     bo->used = true;
+    bo->mapped = true;
     bo->handle = ++divoKmd.next_handle;
     bo->bytes = bytes;
     bo->align_log2 = req->align_log2;
-    bo->pa = pa;
-    bo->alloc_md = md;
-    bo->md = md;
-    bo->cpu = (uint8_t *)md->getBytesNoCopy();
+    bo->iova = GGD_IOVA(off);
+    bo->cpu = cpu;
+    bo->devOff = off;
     bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
     divoKmdUnlock();
     ((struct divo_kmd_bo_alloc_reply *)out)->handle = bo->handle;
@@ -298,6 +231,7 @@ static int divoKmdMethodBoImport(void *cookie, const void *in, uint32_t in_size,
     bo->bytes = bytes;
     bo->align_log2 = 12u;
     bo->md = md;
+    bo->cpu = (uint8_t *)md->getBytesNoCopy();
     bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
     divoKmdUnlock();
     ((struct divo_kmd_bo_alloc_reply *)out)->handle = bo->handle;
@@ -310,43 +244,19 @@ static int divoKmdMethodBoMap(void *cookie, const void *in, uint32_t in_size,
     DivoGPU *self = (DivoGPU *)cookie;
     if (!self || !in || in_size != sizeof(struct divo_kmd_bo_map) ||
         !out || !out_size || *out_size < sizeof(struct divo_kmd_bo_map_reply)) return 1;
+    (void)self;
     const struct divo_kmd_bo_map *req = (const struct divo_kmd_bo_map *)in;
+    if (req->writeback > 1 || (req->shareability != 2 && req->shareability != 3)) return 2;
     divoKmdLock();
     struct divo_kmd_bo *bo = divoKmdFind(req->handle);
-    if (!bo || (req->iova & 4095u) || req->iova < DIVO_KMD_VA_START ||
-        req->iova > DIVO_KMD_VA_START + DIVO_KMD_VA_BYTES - bo->bytes ||
-        req->writeback > 1 || (req->shareability != 2 && req->shareability != 3)) {
-        divoKmdUnlock(); return 2;
-    }
-    uint32_t pages = (uint32_t)(bo->bytes / 4096u);
-    uint64_t *pas = (uint64_t *)IOMalloc((size_t)pages * sizeof(uint64_t));
-    if (!pas) { divoKmdUnlock(); return 3; }
-    for (uint32_t i = 0; i < pages; ++i) {
-        IOByteCount span = 0;
-        uint64_t pa = bo->md->getPhysicalSegment((IOByteCount)i * 4096u, &span,
-            kIOMemoryMapperNone);
-        if (!pa || span < 4096u) { IOFree(pas, (size_t)pages * sizeof(uint64_t)); divoKmdUnlock(); return 4; }
-        pas[i] = pa;
-    }
-    uint64_t attrs = (1u << 11) | (1u << 10) | 3u | (UINT64_C(3) << 53) | (1u << 6) |
-        ((uint64_t)req->shareability << 8) | (req->writeback ? 4u : 0u);
-    if (!(req->permissions & 2u)) attrs |= 1u << 7; /* RO */
-    int rc = divoKmdMapPages(self, req->iova, pas, pages, attrs, true);
-    IOFree(pas, (size_t)pages * sizeof(uint64_t));
-    if (!rc) {
-        if (bo->mapped) {
-            uint64_t zero = 0;
-            (void)divoKmdMapPages(self, bo->iova, &zero, (uint32_t)(bo->bytes / 4096u), 0, false);
-        }
-        bo->mapped = true;
-        bo->iova = req->iova;
-    } else {
-        IOLog("DIVO GPU KMD: map failed rc=%d iova=%#llx bytes=%llu\n", rc,
-            (unsigned long long)req->iova, (unsigned long long)bo->bytes);
-    }
+    /* All KMD BOs are already mapped by the single bulk premap of the dev
+     * pool; BoAlloc returns their fixed GGD_IOVA(off). No live SMMU table edit
+     * or TLBI is ever issued here. Client-selected IOVAs in the 0x6a000000
+     * arena are accepted but ignored in favour of the premapped address. */
+    if (!bo || !bo->mapped || !bo->devOff) { divoKmdUnlock(); return 3; }
+    uint64_t iova = bo->iova;
     divoKmdUnlock();
-    if (rc) return 5;
-    ((struct divo_kmd_bo_map_reply *)out)->iova = req->iova;
+    ((struct divo_kmd_bo_map_reply *)out)->iova = iova;
     *out_size = sizeof(struct divo_kmd_bo_map_reply);
     return 0;
 }
@@ -360,10 +270,8 @@ static int divoKmdMethodBoFree(void *cookie, const void *in, uint32_t in_size,
     divoKmdLock();
     struct divo_kmd_bo *bo = divoKmdFind(handle);
     if (!bo) { divoKmdUnlock(); return 2; }
-    if (bo->mapped) {
-        uint64_t zero = 0;
-        (void)divoKmdMapPages(self, bo->iova, &zero, (uint32_t)(bo->bytes / 4096u), 0, false);
-    }
+    /* All BOs share the one bulk premap until reboot: never edit live SMMU
+     * tables or issue a TLBI on free. Backing stays pinned. */
     IOMemoryDescriptor *md = bo->md;
     IOBufferMemoryDescriptor *alloc = bo->alloc_md;
     bool imported = bo->imported;
@@ -695,7 +603,6 @@ static const struct divo_gpu_kmd_ops divoKmdOps = {
 extern "C" const struct divo_gpu_kmd_ops *divo_gpu_kmd_backend_ops(void)
 {
     if (!divoKmd.registered) {
-        divoKmd.next_table_page = 0;
         divoKmd.foreground = 1u;
         divoKmd.background = 3u;
         divoKmd.registered = true;
