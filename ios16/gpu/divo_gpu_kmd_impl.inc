@@ -51,6 +51,7 @@ struct divo_gpu_kmd_access {
         return s->devPool.allocations[index].offset;
     }
     static uint32_t devCached(DivoGPU *s) { return s->devPool.cached; }
+    static uint32_t devAllocCursor(DivoGPU *s) { return s->devPool.next; }
     static uint8_t *devPointer(DivoGPU *s, uint32_t off) { return s->devPointer(off); }
     static uint64_t registerDevBo(DivoGPU *s, uint32_t off, uint64_t bytes, uint64_t iova);
 };
@@ -159,7 +160,7 @@ static int divoKmdMethodGetDeviceInfo(void *cookie, const void *in, uint32_t in_
     DivoGPU *self = (DivoGPU *)cookie;
     (void)in; (void)in_size;
     if (!self || !out || !out_size || *out_size < sizeof(struct divo_kmd_device_info)) return 1;
-    uint32_t cached = divo_gpu_kmd_access::devCached(self);
+    uint32_t cached = divo_gpu_kmd_access::devAllocCursor(self);
     struct divo_kmd_device_info *p = (struct divo_kmd_device_info *)out;
     p->chip_id = 0x43051401u;
     p->gmem_bytes = 0x01000000u;
@@ -198,7 +199,7 @@ static int divoKmdMethodBoAlloc(void *cookie, const void *in, uint32_t in_size,
      * 64 MiB (gpu.hfi.cp -> premapDevPool). Editing live SMMU tables + TLBI on
      * every client BoMap crashes GT6 (esr=0xf2000001 in divoKmdMapPages). */
     if (!divo_gpu_kmd_access::devPremapped(self)) return 3;
-    int bo_n = divo_gpu_kmd_access::devAlloc(self, (uint32_t)bytes, align, 0x81u, 0u);
+    int bo_n = divo_gpu_kmd_access::devAlloc(self, (uint32_t)bytes, align, 0x33fu, 0u);
     if (bo_n < 0) return 4;
     uint32_t off = divo_gpu_kmd_access::devOffset(self, (unsigned)bo_n);
     uint8_t *cpu = divo_gpu_kmd_access::devPointer(self, off);
@@ -410,7 +411,7 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
         }
         words += (uint32_t)(b->bytes / 4u);
     }
-    uint32_t need = 32u + 31u + words; /* prologue(13+19) + fence 31 + words */
+    uint32_t need = 39u + 31u + words; /* prologue(13+26) + fence 31 + words */
     if (wp + need >= GGU_CP_RING_BYTES / 4u) { divoKmdUnlock(); return 4; }
     unsigned at = wp;
     uint64_t fence = ++divoKmd.fence;
@@ -437,6 +438,9 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     DIVO_P1(0x17u, 0x80000001u);
     DIVO_REG(0x50eu, 1u);               /* RBBM_PERFCTR_SRAM_INIT_CMD */
     DIVO_P1(0x46u, 0x31u);              /* CACHE_INVALIDATE */
+    ring[at++] = gguPm4(0x3cu, 6u);     /* CP_WAIT_REG_MEM: SRAM init done */
+    ring[at++] = 3u; ring[at++] = 0x50fu; ring[at++] = 0u;
+    ring[at++] = 1u; ring[at++] = 1u; ring[at++] = 0u;
     DIVO_P1(0x46u, 0x32u);              /* CACHE_FLUSH7 */
     DIVO_P1(0x46u, 0x33u);              /* CACHE_INVALIDATE7 */
     ring[at++] = gguPm4(0x26u, 0u);     /* CP_WAIT_FOR_IDLE */
@@ -659,7 +663,7 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     bzero(cpu, 0x2000u);
     unsigned at = 0;
     for (uint32_t i = 0; i < words; ++i) {
-        uint32_t dst = (uint32_t)(iova + 0x1000u + i * 4u);
+        uint32_t dst = (uint32_t)(divo_gpu_kmd_access::cpScratchIova(self) + 0x180u + i * 4u);
         if (at + 4u > 0x2000u / 4u) return 5;
         cpu[at++] = gguPm4(0x3du, 3u); /* CP_MEM_WRITE */
         cpu[at++] = dst;
@@ -686,12 +690,16 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
         divo_gpu_kmd_access::gxRead(self, 0x807u),
         divo_gpu_kmd_access::gxRead(self, 0x821u));
     if (rc) return 9;
-    if (!divoKmdCacheInvalidate(cpu, 0x2000u)) return 10;
+    uint8_t *sc = divo_gpu_kmd_access::devPointer(
+        self, divo_gpu_kmd_access::cpScratchOff(self));
+    if (!sc) return 10;
+    if (!divoKmdCacheInvalidate(sc + 0x180u, 0x100u)) return 10;
+    const uint32_t *scw = (const uint32_t *)(sc + 0x180u);
     uint32_t bad = 0;
     for (uint32_t i = 0; i < words; ++i)
-        if (cpu[0x1000u / 4u + i] != magic + i) ++bad;
+        if (scw[i] != magic + i) ++bad;
     IOLog("DIVO GPU KMD SELFTEST: loopback words=%u bad=%u w0=%#x expect=%#x\n",
-        words, bad, cpu[0x1000u / 4u], magic);
+        words, bad, scw[0], magic);
     struct divo_kmd_bo_free free_req = { handle };
     int fr = divoKmdMethodBoFree(self, &free_req, sizeof(free_req), NULL, NULL);
     if (bad) return 11;
