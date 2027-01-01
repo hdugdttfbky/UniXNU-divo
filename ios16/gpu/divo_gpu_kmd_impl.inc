@@ -410,7 +410,7 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
         }
         words += (uint32_t)(b->bytes / 4u);
     }
-    uint32_t need = 39u + 31u + words; /* prologue(13+26) + fence 31 + words */
+    uint32_t need = 32u + 31u + words; /* prologue(13+19) + fence 31 + words */
     if (wp + need >= GGU_CP_RING_BYTES / 4u) { divoKmdUnlock(); return 4; }
     unsigned at = wp;
     uint64_t fence = ++divoKmd.fence;
@@ -437,9 +437,6 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     DIVO_P1(0x17u, 0x80000001u);
     DIVO_REG(0x50eu, 1u);               /* RBBM_PERFCTR_SRAM_INIT_CMD */
     DIVO_P1(0x46u, 0x31u);              /* CACHE_INVALIDATE */
-    ring[at++] = gguPm4(0x3cu, 6u);     /* CP_WAIT_REG_MEM: SRAM init done */
-    ring[at++] = 3u; ring[at++] = 0x50fu; ring[at++] = 0u;
-    ring[at++] = 1u; ring[at++] = 1u; ring[at++] = 0u;
     DIVO_P1(0x46u, 0x32u);              /* CACHE_FLUSH7 */
     DIVO_P1(0x46u, 0x33u);              /* CACHE_INVALIDATE7 */
     ring[at++] = gguPm4(0x26u, 0u);     /* CP_WAIT_FOR_IDLE */
