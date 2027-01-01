@@ -16,14 +16,19 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include "divo_gpu_publish.h"
 
-class DivoAcceleratorES : public IOService {
-    OSDeclareDefaultStructors(DivoAcceleratorES)
+/* The service class must be named IOAcceleratorES: IOServiceMatching() from
+ * backboardd and snapmetal-probe builds {"IOProviderClass"="IOAcceleratorES"}
+ * which matches the IOKit metaclass name, not setName() or a log string.
+ * A previous DivoAcceleratorES class registered successfully but was invisible
+ * to IOServiceGetMatchingService("IOAcceleratorES") (opens=0, refusals=0). */
+class IOAcceleratorES : public IOService {
+    OSDeclareDefaultStructors(IOAcceleratorES)
 public:
     IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type,
         OSDictionary *properties, IOUserClient **handler) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(DivoAcceleratorES, IOService)
+OSDefineMetaClassAndStructors(IOAcceleratorES, IOService)
 
 /* IOUserClient declares private/abstract structors; instantiate a minimal
  * concrete subclass implementing the KMD ABI v2 external method surface. */
@@ -125,7 +130,7 @@ IOReturn DivoAcceleratorClient::externalMethod(UInt32 selector,
     return kIOReturnSuccess;
 }
 
-IOReturn DivoAcceleratorES::newUserClient(task_t owningTask, void *securityID,
+IOReturn IOAcceleratorES::newUserClient(task_t owningTask, void *securityID,
     UInt32 type, OSDictionary *properties, IOUserClient **handler)
 {
     (void)owningTask; (void)securityID; (void)properties;
@@ -171,7 +176,7 @@ extern "C" void divo_gpu_kmd_register(const struct divo_gpu_kmd_ops *ops, void *
 
 extern "C" IOService *divo_gpu_publish_accelerator(IOService *provider, bool attach)
 {
-    static DivoAcceleratorES *accel = NULL;
+    static IOAcceleratorES *accel = NULL;
     if (!attach) {
         divo_gpu_kmd_register(NULL, NULL);
         if (accel) {
@@ -184,7 +189,7 @@ extern "C" IOService *divo_gpu_publish_accelerator(IOService *provider, bool att
     if (accel) return accel;
     /* The class metaclass is registered statically at kernel load time; no
      * late kext or IOGraphicsFamily dependency is required on iOS 16. */
-    accel = new DivoAcceleratorES;
+    accel = new IOAcceleratorES;
     if (!accel || !accel->init()) {
         if (accel) accel->release();
         accel = NULL;
@@ -196,7 +201,7 @@ extern "C" IOService *divo_gpu_publish_accelerator(IOService *provider, bool att
         accel = NULL;
         return NULL;
     }
-    accel->setName("DivoAcceleratorES");
+    accel->setName("IOAcceleratorES");
     accel->setProperty("MetalPluginName", "NativeAdrenoMetal");
     accel->setProperty("MetalPluginClassName", "NativeAdrenoMetalDevice");
     accel->setProperty("IOGLBundleName", "AppleMetalOpenGLRenderer");
