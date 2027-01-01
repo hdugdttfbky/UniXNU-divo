@@ -71,7 +71,7 @@ def main():
     require(impl, "divo_gpu_cache_publish", "SMMU table cache publication")
     require(impl, "divoKmdTlbSync", "SMMU TLB invalidation")
     require(impl, "GGU_CP_RING_BYTES", "CP ring guard")
-    require(impl, "gguPm4(0x3fu, 3u)", "CP_INDIRECT_BUFFER submission")
+    require(impl, "ring[at++] = src[j]", "IB dword inlining into the CP ring")
     require(impl, "int divo_gpu_kmd_selftest(DivoGPU *self)", "kernel loopback selftest")
     require(impl, "divoKmdCacheInvalidate", "read-back cache invalidate")
     require(impl, "devPremapped", "selftest must use the premapped dev pool")

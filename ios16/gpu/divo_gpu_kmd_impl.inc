@@ -67,6 +67,7 @@ struct divo_kmd_bo {
     bool used, mapped, imported;
     IOBufferMemoryDescriptor *alloc_md;
     IOMemoryDescriptor *md;
+    uint8_t *cpu; /* kernel VA of the backing (dev pool or host BO) */
     char metadata[64];
 };
 
@@ -111,7 +112,6 @@ static struct divo_kmd_bo *divoKmdFindToken(uint32_t token)
  * No allocation, no page-table edit, no TLBI. */
 static uint64_t divoKmdRegisterDevBo(DivoGPU *self, uint32_t off, uint64_t bytes, uint64_t iova)
 {
-    (void)self;
     divoKmdLock();
     struct divo_kmd_bo *bo = NULL;
     for (unsigned i = 0; i < DIVO_KMD_MAX_BO; ++i)
@@ -125,6 +125,7 @@ static uint64_t divoKmdRegisterDevBo(DivoGPU *self, uint32_t off, uint64_t bytes
     bo->align_log2 = 12u;
     bo->iova = iova;
     bo->pa = 0;
+    bo->cpu = divo_gpu_kmd_access::devPointer(self, off);
     bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
     divoKmdUnlock();
     IOLog("DIVO GPU KMD SELFTEST: dev BO handle=%llu off=%#x iova=%#llx\n",
@@ -263,6 +264,7 @@ static int divoKmdMethodBoAlloc(void *cookie, const void *in, uint32_t in_size,
     bo->pa = pa;
     bo->alloc_md = md;
     bo->md = md;
+    bo->cpu = (uint8_t *)md->getBytesNoCopy();
     bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
     divoKmdUnlock();
     ((struct divo_kmd_bo_alloc_reply *)out)->handle = bo->handle;
@@ -425,21 +427,33 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     volatile uint32_t *mp = divo_gpu_kmd_access::cpMem(self);
     if (!ring || !mp) return 3;
     uint32_t wp = divo_gpu_kmd_access::gxRead(self, 0x807u);
-    uint32_t need = 5u + 5u * req->buffer_count;
-    if (wp + need >= GGU_CP_RING_BYTES / 4u) return 4;
+    /* Inline each submitted IB's dwords directly into the CP ring. The
+     * CP_INDIRECT_BUFFER form (opcode 0x3f) was observed to be consumed by the
+     * CP (rptr advances past the packet) but the referenced IB never executed
+     * and the following fence packet never ran (rptr stalls, hw_fault=0).
+     * Inlining is semantically equivalent for the client (one IB per buffer)
+     * and uses the already-verified direct-ring path. Ring space is checked
+     * before any write. */
+    uint32_t need = 5u;
     divoKmdLock();
-    unsigned at = wp;
     for (uint32_t i = 0; i < req->buffer_count; ++i) {
         const struct divo_kmd_submit_buffer *b = &req->buffers[i];
         struct divo_kmd_bo *bo = divoKmdFind(b->handle);
         if (!bo || !bo->mapped || !b->bytes || (b->bytes & 3u) ||
-            b->iova < bo->iova || b->iova + b->bytes > bo->iova + bo->bytes) {
+            b->iova < bo->iova || b->iova + b->bytes > bo->iova + bo->bytes ||
+            !bo->cpu) {
             divoKmdUnlock(); return 5;
         }
-        ring[at++] = gguPm4(0x3fu, 3u); /* CP_INDIRECT_BUFFER */
-        ring[at++] = (uint32_t)b->iova;
-        ring[at++] = (uint32_t)(b->iova >> 32);
-        ring[at++] = (uint32_t)(b->bytes / 4u);
+        need += (uint32_t)(b->bytes / 4u);
+    }
+    if (wp + need >= GGU_CP_RING_BYTES / 4u) { divoKmdUnlock(); return 4; }
+    unsigned at = wp;
+    for (uint32_t i = 0; i < req->buffer_count; ++i) {
+        const struct divo_kmd_submit_buffer *b = &req->buffers[i];
+        struct divo_kmd_bo *bo = divoKmdFind(b->handle);
+        const uint32_t *src = (const uint32_t *)(bo->cpu + (b->iova - bo->iova));
+        uint32_t dwords = (uint32_t)(b->bytes / 4u);
+        for (uint32_t j = 0; j < dwords; ++j) ring[at++] = src[j];
     }
     uint64_t fence = ++divoKmd.fence;
     at = gguCpFence(ring, at, divo_gpu_kmd_access::cpMemIova(self), (uint32_t)fence);
