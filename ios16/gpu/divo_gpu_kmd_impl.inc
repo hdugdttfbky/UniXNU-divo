@@ -231,7 +231,7 @@ static int divoKmdMethodBoImport(void *cookie, const void *in, uint32_t in_size,
     bo->bytes = bytes;
     bo->align_log2 = 12u;
     bo->md = md;
-    bo->cpu = (uint8_t *)md->getBytesNoCopy();
+    bo->cpu = (uint8_t *)(uintptr_t)req->address; /* imported page VA */
     bo->token = DIVO_KMD_TOKEN_BASE + (uint32_t)(bo - divoKmd.bo);
     divoKmdUnlock();
     ((struct divo_kmd_bo_alloc_reply *)out)->handle = bo->handle;
