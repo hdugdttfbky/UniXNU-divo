@@ -662,7 +662,7 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     bzero(cpu, 0x2000u);
     unsigned at = 0;
     for (uint32_t i = 0; i < words; ++i) {
-        uint32_t dst = (uint32_t)(divo_gpu_kmd_access::cpScratchIova(self) + 0x180u + i * 4u);
+        uint32_t dst = (uint32_t)(iova + 0x1000u + i * 4u);
         if (at + 4u > 0x2000u / 4u) return 5;
         cpu[at++] = gguPm4(0x3du, 3u); /* CP_MEM_WRITE */
         cpu[at++] = dst;
@@ -689,16 +689,12 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
         divo_gpu_kmd_access::gxRead(self, 0x807u),
         divo_gpu_kmd_access::gxRead(self, 0x821u));
     if (rc) return 9;
-    uint8_t *sc = divo_gpu_kmd_access::devPointer(
-        self, divo_gpu_kmd_access::cpScratchOff(self));
-    if (!sc) return 10;
-    if (!divoKmdCacheInvalidate(sc + 0x180u, 0x100u)) return 10;
-    const uint32_t *scw = (const uint32_t *)(sc + 0x180u);
+    if (!divoKmdCacheInvalidate(cpu, 0x2000u)) return 10;
     uint32_t bad = 0;
     for (uint32_t i = 0; i < words; ++i)
-        if (scw[i] != magic + i) ++bad;
+        if (cpu[0x1000u / 4u + i] != magic + i) ++bad;
     IOLog("DIVO GPU KMD SELFTEST: loopback words=%u bad=%u w0=%#x expect=%#x\n",
-        words, bad, scw[0], magic);
+        words, bad, cpu[0x1000u / 4u], magic);
     struct divo_kmd_bo_free free_req = { handle };
     int fr = divoKmdMethodBoFree(self, &free_req, sizeof(free_req), NULL, NULL);
     if (bad) return 11;
