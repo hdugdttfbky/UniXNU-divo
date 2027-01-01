@@ -652,7 +652,7 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
      * GPU execute. A 0x33f allocation lands above 0x800000, which is
      * non-executable and makes the CP consume the INDIRECT_BUFFER header then
      * stall before the fence (observed rptr=83 wptr=88 hw_fault=0). */
-    int bo_n = divo_gpu_kmd_access::devAlloc(self, 0x2000u, 4096u, 0x81u, 0u);
+    int bo_n = divo_gpu_kmd_access::devAlloc(self, 0x2000u, 4096u, 0x33fu, 0u);
     if (bo_n < 0) { IOLog("DIVO GPU KMD SELFTEST: dev alloc failed\n"); return 3; }
     uint32_t bo_off = divo_gpu_kmd_access::devOffset(self, (unsigned)bo_n);
     uint32_t *cpu = (uint32_t *)divo_gpu_kmd_access::devPointer(self, bo_off);
@@ -662,14 +662,28 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     const uint32_t words = 8u;
     bzero(cpu, 0x2000u);
     unsigned at = 0;
+    uint64_t fresh_iova = 0;
     for (uint32_t i = 0; i < words; ++i) {
-        uint32_t dst = (uint32_t)(divo_gpu_kmd_access::cpScratchIova(self) + 0x180u + i * 4u);
+        uint32_t dst;
+        if (i < 6) {
+            dst = (uint32_t)(divo_gpu_kmd_access::cpScratchIova(self) + 0x180u + i * 4u);
+        } else {
+            /* last two writes target a freshly (post-premap) allocated 0x33f BO page */
+            if (!fresh_iova) {
+                int fn = divo_gpu_kmd_access::devAlloc(self, 0x2000u, 4096u, 0x33fu, 0u);
+                if (fn >= 0)
+                    fresh_iova = GGD_IOVA(divo_gpu_kmd_access::devOffset(self, (unsigned)fn));
+            }
+            if (!fresh_iova) return 12;
+            dst = (uint32_t)(fresh_iova + 0x1000u + (i - 6u) * 4u);
+        }
         if (at + 4u > 0x2000u / 4u) return 5;
         cpu[at++] = gguPm4(0x3du, 3u); /* CP_MEM_WRITE */
         cpu[at++] = dst;
         cpu[at++] = 0u;
         cpu[at++] = magic + i;
     }
+    IOLog("DIVO GPU KMD SELFTEST: fresh_bo_iova=%#llx\n", (unsigned long long)fresh_iova);
     if (!gguFlush(cpu, 0x2000u)) return 6;
     /* Register a KMD BO handle that points at this premapped dev-pool range
      * so Submit's handle/IOVA validation runs exactly like a client call. */
@@ -696,13 +710,27 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     if (!divoKmdCacheInvalidate(sc + 0x180u, 0x100u)) return 10;
     const uint32_t *scw = (const uint32_t *)(sc + 0x180u);
     uint32_t bad = 0;
-    for (uint32_t i = 0; i < words; ++i)
+    for (uint32_t i = 0; i < 6u; ++i)
         if (scw[i] != magic + i) ++bad;
-    IOLog("DIVO GPU KMD SELFTEST: loopback words=%u bad=%u w0=%#x expect=%#x\n",
-        words, bad, scw[0], magic);
+    uint32_t fresh_bad = 99;
+    if (fresh_iova) {
+        uint32_t foff = (uint32_t)(fresh_iova - GGD_BASE);
+        uint8_t *fp = divo_gpu_kmd_access::devPointer(self, foff);
+        if (fp) {
+            if (!divoKmdCacheInvalidate(fp + 0x1000u, 64u)) return 10;
+            const uint32_t *fw = (const uint32_t *)(fp + 0x1000u);
+            fresh_bad = 0;
+            for (uint32_t i = 0; i < 2u; ++i)
+                if (fw[i] != magic + 6u + i) ++fresh_bad;
+            IOLog("DIVO GPU KMD SELFTEST: fresh readback w0=%#x w1=%#x expect=%#x/%#x\n",
+                fw[0], fw[1], magic + 6u, magic + 7u);
+        }
+    }
+    IOLog("DIVO GPU KMD SELFTEST: loopback scratch_bad=%u fresh_bad=%u w0=%#x expect=%#x\n",
+        bad, fresh_bad, scw[0], magic);
     struct divo_kmd_bo_free free_req = { handle };
     int fr = divoKmdMethodBoFree(self, &free_req, sizeof(free_req), NULL, NULL);
-    if (bad) return 11;
+    if (bad || fresh_bad) return 11;
     if (fr) return 12;
     return 0;
 }
