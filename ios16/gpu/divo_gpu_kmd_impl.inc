@@ -22,15 +22,6 @@ struct divo_gpu_kmd_access {
     static bool cpWaitFence(DivoGPU *s, volatile uint32_t *mp, unsigned wptr, uint32_t fence) {
         return s->gguCpWaitFence(mp, wptr, fence);
     }
-    /* The A7xx catalog CP_PROTECT ranges block user-IB register writes (the
-     * SnapMetal preamble programs its a750 magic register set).  On this
-     * bring-up kernel the protection table is the a740 set, so the first
-     * protected write raises CP_INTERRUPT_STATUS bit7 (0x20080) and halts
-     * the CP before the fence packet runs.  Clear the 48 protect slots once
-     * so KMD-submitted IBs execute end to end. */
-    static void cpUnprotect(DivoGPU *s) {
-        for (uint32_t i = 0; i < 48u; ++i) s->gguGxWrite(0x850u + i, 0u);
-    }
     static bool cpReady(DivoGPU *s) {
         return s->cpPrepDone && s->gmuActive &&
                s->cpRingI < s->devPool.count && s->cpMemI < s->devPool.count;
@@ -43,6 +34,12 @@ struct divo_gpu_kmd_access {
     }
     static uint32_t cpMemIova(DivoGPU *s) {
         return GGD_IOVA(s->devPool.allocations[s->cpMemI].offset);
+    }
+    static uint32_t cpScratchIova(DivoGPU *s) {
+        return GGD_IOVA(s->devPool.allocations[s->cpScratchI].offset);
+    }
+    static uint32_t cpScratchOff(DivoGPU *s) {
+        return s->devPool.allocations[s->cpScratchI].offset;
     }
     static uint32_t gxRead(DivoGPU *s, uint32_t reg) { return s->gguGxRead(reg); }
     static void gxWrite(DivoGPU *s, uint32_t reg, uint32_t v) { s->gguGxWrite(reg, v); }
@@ -84,7 +81,6 @@ struct divo_kmd_state {
     uint64_t faults, suspends;
     uint32_t foreground, background;
     bool registered;
-    bool unprotected;
 };
 
 static struct divo_kmd_state divoKmd;
@@ -391,11 +387,6 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     uint32_t mem_iova = divo_gpu_kmd_access::cpMemIova(self);
     if (!ring || !mp) return 3;
     uint32_t wp = divo_gpu_kmd_access::gxRead(self, 0x807u);
-    if (!divoKmd.unprotected) {
-        divo_gpu_kmd_access::cpUnprotect(self);
-        divoKmd.unprotected = true;
-        IOLog("DIVO GPU KMD: CP_PROTECT cleared (0x850..0x87f) for KMD submissions\n");
-    }
     divoKmdLock();
     uint32_t words = 0;
     for (uint32_t i = 0; i < req->buffer_count; ++i) {
@@ -631,7 +622,7 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     bzero(cpu, 0x2000u);
     unsigned at = 0;
     for (uint32_t i = 0; i < words; ++i) {
-        uint32_t dst = (uint32_t)(iova + 0x1000u + i * 4u);
+        uint32_t dst = (uint32_t)(divo_gpu_kmd_access::cpScratchIova(self) + 0x180u + i * 4u);
         if (at + 4u > 0x2000u / 4u) return 5;
         cpu[at++] = gguPm4(0x3du, 3u); /* CP_MEM_WRITE */
         cpu[at++] = dst;
@@ -658,12 +649,16 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
         divo_gpu_kmd_access::gxRead(self, 0x807u),
         divo_gpu_kmd_access::gxRead(self, 0x821u));
     if (rc) return 9;
-    if (!divoKmdCacheInvalidate(cpu, 0x2000u)) return 10;
+    uint8_t *sc = divo_gpu_kmd_access::devPointer(
+        self, divo_gpu_kmd_access::cpScratchOff(self));
+    if (!sc) return 10;
+    if (!divoKmdCacheInvalidate(sc + 0x180u, 0x100u)) return 10;
+    const uint32_t *scw = (const uint32_t *)(sc + 0x180u);
     uint32_t bad = 0;
     for (uint32_t i = 0; i < words; ++i)
-        if (cpu[0x1000u / 4u + i] != magic + i) ++bad;
+        if (scw[i] != magic + i) ++bad;
     IOLog("DIVO GPU KMD SELFTEST: loopback words=%u bad=%u w0=%#x expect=%#x\n",
-        words, bad, cpu[0x1000u / 4u], magic);
+        words, bad, scw[0], magic);
     struct divo_kmd_bo_free free_req = { handle };
     int fr = divoKmdMethodBoFree(self, &free_req, sizeof(free_req), NULL, NULL);
     if (bad) return 11;
