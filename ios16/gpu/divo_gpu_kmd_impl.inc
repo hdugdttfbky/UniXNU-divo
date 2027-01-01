@@ -412,7 +412,6 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     if (wp + need >= GGU_CP_RING_BYTES / 4u) { divoKmdUnlock(); return 4; }
     unsigned at = wp;
     uint64_t fence = ++divoKmd.fence;
-    uint32_t previous = mp[1];
 #define DIVO_P1(op, v) \
     do { ring[at++] = gguPm4((op), 1u); ring[at++] = (uint32_t)(v); } while (0)
 #define DIVO_P4(op, a, b, c, d) \
@@ -457,10 +456,19 @@ static int divoKmdMethodWaitFence(void *cookie, const void *in, uint32_t in_size
     uint64_t fence = ((const struct divo_kmd_wait_fence *)in)->fence;
     volatile uint32_t *mp = divo_gpu_kmd_access::cpMem(self);
     if (!mp) return 2;
-    /* Reuse the exact fence-wait path proven by gpu.hfi.clientvm / irq /
-     * spiirq (gguFlush + mp[1] + rptr == wptr) rather than a divergent
-     * cache-invalidate loop. */
-    bool ok = divo_gpu_kmd_access::cpWaitFence(self, mp, (unsigned)divoKmd.last_wptr, (uint32_t)fence);
+    /* Poll the fence word after invalidating the CPU cache line: the CP writes
+     * mem+4 through the GPU, and a clean-only flush (gguFlush is dc cvac) can
+     * leave a stale line in the CPU cache once something has read mp[1]
+     * earlier in the path (it did: the old Submit pre-read mp[1] for the
+     * CP_WAIT_TIMESTAMP operand, which pinned a stale copy and made the fence
+     * wait always see the previous 0x22334455 value).  dc ivac drops the
+     * line so the next load refetches the device-written word. */
+    bool ok = false;
+    for (uint32_t i = 0; i < 20000u; ++i) {
+        if (!divoKmdCacheInvalidate((void *)mp, 64u)) break;
+        if (mp[1] == (uint32_t)fence) { ok = true; break; }
+        IODelay(100);
+    }
     if (!ok) {
         IOLog("DIVO GPU KMD: WaitFence timeout fence=%llu mp1=%u rptr=%u wptr=%u last_wptr=%llu hw_fault=%#x\n",
             (unsigned long long)fence, mp[1],

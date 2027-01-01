@@ -77,6 +77,7 @@ def main():
     require(impl, "DIVO_P4(0x46u, 0x08000031u, mem_iova + 4u", "ring completion fence")
     require(impl, "int divo_gpu_kmd_selftest(DivoGPU *self)", "kernel loopback selftest")
     require(impl, "divoKmdCacheInvalidate", "read-back cache invalidate")
+    require(impl, "divoKmdCacheInvalidate((void *)mp, 64u)", "WaitFence invalidates the fence cache line")
     require(impl, "devPremapped", "selftest must use the premapped dev pool")
     require(impl, "registerDevBo", "dev BO handle registration")
     require(impl, "ggd_alloc", "premapped dev-pool allocation")
