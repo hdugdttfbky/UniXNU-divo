@@ -41,6 +41,7 @@ struct divo_gpu_kmd_access {
     static uint32_t devOffset(DivoGPU *s, unsigned index) {
         return s->devPool.allocations[index].offset;
     }
+    static uint32_t devCached(DivoGPU *s) { return s->devPool.cached; }
     static uint8_t *devPointer(DivoGPU *s, uint32_t off) { return s->devPointer(off); }
     static uint64_t registerDevBo(DivoGPU *s, uint32_t off, uint64_t bytes, uint64_t iova);
 };
@@ -145,15 +146,23 @@ static int divoKmdMethodQuery(void *cookie, const void *in, uint32_t in_size,
 static int divoKmdMethodGetDeviceInfo(void *cookie, const void *in, uint32_t in_size,
     void *out, uint32_t *out_size)
 {
-    (void)cookie; (void)in; (void)in_size;
-    if (!out || !out_size || *out_size < sizeof(struct divo_kmd_device_info)) return 1;
+    DivoGPU *self = (DivoGPU *)cookie;
+    (void)in; (void)in_size;
+    if (!self || !out || !out_size || *out_size < sizeof(struct divo_kmd_device_info)) return 1;
+    uint32_t cached = divo_gpu_kmd_access::devCached(self);
     struct divo_kmd_device_info *p = (struct divo_kmd_device_info *)out;
     p->chip_id = 0x43051401u;
     p->gmem_bytes = 0x01000000u;
     p->gmem_base = UINT64_C(0x0000010000000000);
     p->uche_trap_base = UINT64_C(0x0000010000400000);
-    p->va_start = DIVO_KMD_VA_START;
-    p->va_size = DIVO_KMD_VA_BYTES;
+    /* Advertise the free tail of the premapped dev pool: GGD_BASE + cached.
+     * BoAlloc also allocates from devPool.cached with flags 0x81, so the
+     * client's GpuVaAllocator IOVA and the BO's fixed GGD_IOVA(off) advance
+     * in lockstep and match exactly (including CP_MEM_WRITE targets in the
+     * loopback IB). A separate 0x6a000000 arena mismatched bo->iova and made
+     * Submit reject with sel=5 code=5. */
+    p->va_start = GGD_BASE + cached;
+    p->va_size = GGD_BYTES - cached;
     p->highest_bank_bit = 13u;
     p->ubwc_swizzle = 7u;
     p->macrotile_mode = 1u;
@@ -264,6 +273,10 @@ static int divoKmdMethodBoMap(void *cookie, const void *in, uint32_t in_size,
      * or TLBI is ever issued here. Client-selected IOVAs in the 0x6a000000
      * arena are accepted but ignored in favour of the premapped address. */
     if (!bo || !bo->mapped || !bo->devOff) { divoKmdUnlock(); return 3; }
+    if (req->iova != bo->iova) {
+        IOLog("DIVO GPU KMD: BoMap iova mismatch req=%#llx bo=%#llx\n",
+            (unsigned long long)req->iova, (unsigned long long)bo->iova);
+    }
     uint64_t iova = bo->iova;
     divoKmdUnlock();
     ((struct divo_kmd_bo_map_reply *)out)->iova = iova;
