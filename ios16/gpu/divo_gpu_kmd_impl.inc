@@ -669,9 +669,20 @@ int divo_gpu_kmd_selftest(DivoGPU *self)
     unsigned pre = 0;
     {
         unsigned at0 = at;
-        if (at0 + 2u > 0x2000u / 4u) return 5;
-        cpu[at0++] = gguPm4(0x17u, 1u);
-        cpu[at0++] = 0x88000001u;
+        auto emit2 = [&](uint32_t h, uint32_t v) {
+            if (at0 + 2u > 0x2000u / 4u) return;
+            cpu[at0++] = h; cpu[at0++] = v;
+        };
+        auto emit1 = [&](uint32_t h) {
+            if (at0 + 1u > 0x2000u / 4u) return;
+            cpu[at0++] = h;
+        };
+        emit2(gguPm4(0x17u, 1u), 0x88000001u);          /* probe's leading thread switch */
+        emit2(0x408e0701u, 0u);                          /* TYPE4 reg 0x8e07 = 0 */
+        emit2(gguPm4(0x46u, 1u), 0x19u);                 /* CCU_INVALIDATE_COLOR */
+        emit2(gguPm4(0x46u, 1u), 0x18u);                 /* CCU_INVALIDATE_DEPTH */
+        emit2(gguPm4(0x46u, 1u), 0x33u);                 /* CACHE_INVALIDATE7 */
+        emit1(gguPm4(0x26u, 0u));                        /* WFI */
         pre = at0 - at;
     }
     for (uint32_t i = 0; i < words; ++i) {
