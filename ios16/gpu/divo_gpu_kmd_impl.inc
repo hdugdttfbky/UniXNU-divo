@@ -408,7 +408,7 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
         }
         words += (uint32_t)(b->bytes / 4u);
     }
-    uint32_t need = 11u + words; /* 2+2 frame + 5 fence + 2 both + words */
+    uint32_t need = 5u + words; /* 5 fence + words */
     if (wp + need >= GGU_CP_RING_BYTES / 4u) { divoKmdUnlock(); return 4; }
     unsigned at = wp;
     uint64_t fence = ++divoKmd.fence;
@@ -423,9 +423,7 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     do { uint32_t _r = (r); \
          ring[at++] = 0x40000001u | (_r << 8) | ((1u ^ __builtin_parity(_r)) << 27); \
          ring[at++] = (uint32_t)(v); } while (0)
-    /* ---- minimal frame: thread both, BR, inline IB, completion fence ---- */
-    DIVO_P1(0x17u, 3u);                 /* THREAD both */
-    DIVO_P1(0x17u, 1u);                 /* thread BR */
+    /* ---- bare ring stream like gpu.hfi.cp's verified path: inline IB then fence ---- */
     /* ---- user words (inline, one blob per submitted buffer) ---- */
     for (uint32_t i = 0; i < req->buffer_count; ++i) {
         const struct divo_kmd_submit_buffer *b = &req->buffers[i];
@@ -436,7 +434,6 @@ static int divoKmdMethodSubmit(void *cookie, const void *in, uint32_t in_size,
     }
     /* ---- completion fence at mem+4 (CACHE_CLEAN | WRITE_ENABLE) ---- */
     DIVO_P4(0x46u, 0x08000031u, mem_iova + 4u, 0u, (uint32_t)fence);
-    DIVO_P1(0x17u, 3u);
 #undef DIVO_P1
 #undef DIVO_P4
 #undef DIVO_REG
